@@ -23,6 +23,22 @@ class GalaxyError(RuntimeError):
     """ansible-galaxy failed, isn't installed, or the requirements file is unusable."""
 
 
+def requirements_file(project_root: Path, relative: str = DEFAULT_REQUIREMENTS) -> Path:
+    """The requirements file, refused if the path or a symlink leads outside."""
+    path = (project_root / relative).resolve()
+    if not path.is_relative_to(project_root.resolve()):
+        raise GalaxyError(f"path escapes project: {relative}")
+    return path
+
+
+def _inside(project_root: Path, path: Path) -> Path:
+    """`path`, refused if a symlink (imported or pulled) takes it out of the
+    project: galaxy writes and deletes under roles/ and collections/."""
+    if not path.resolve().is_relative_to(project_root.resolve()):
+        raise GalaxyError(f"path escapes project: {path.relative_to(project_root)}")
+    return path
+
+
 def parse_requirements(text: str) -> dict:
     """Split a requirements file into role and collection entries.
 
@@ -57,7 +73,7 @@ def _run(args: list[str], *, timeout: int = 600) -> str:
 
 def install(project_root: Path, requirements_rel: str = DEFAULT_REQUIREMENTS) -> dict:
     """Install roles and/or collections from a project's requirements file."""
-    req = project_root / requirements_rel
+    req = requirements_file(project_root, requirements_rel)
     if not req.is_file():
         raise GalaxyError(f"requirements file not found: {requirements_rel}")
     spec = parse_requirements(req.read_text())
@@ -68,12 +84,12 @@ def install(project_root: Path, requirements_rel: str = DEFAULT_REQUIREMENTS) ->
     if spec["roles"]:
         outputs.append(_run([
             "ansible-galaxy", "role", "install", "-r", str(req),
-            "--roles-path", str(project_root / "roles"), "--force",
+            "--roles-path", str(_inside(project_root, project_root / "roles")), "--force",
         ]))
     if spec["collections"]:
         outputs.append(_run([
             "ansible-galaxy", "collection", "install", "-r", str(req),
-            "-p", str(project_root / "collections"), "--force",
+            "-p", str(_inside(project_root, project_root / "collections")), "--force",
         ]))
     return {
         "output": "\n".join(o.strip() for o in outputs).strip(),
@@ -86,7 +102,7 @@ def _safe_name(name: str) -> str:
     """Validate a role/collection name: letters, digits, dot, dash, underscore only.
     Blocks path traversal (`..`, `/`) so a name can't escape the project dirs."""
     name = (name or "").strip()
-    if not name or "/" in name or ".." in name or name.startswith("."):
+    if not name or "/" in name or ".." in name or name.startswith((".", "-")):
         raise GalaxyError(f"invalid name: {name!r}")
     import re
     if not re.fullmatch(r"[A-Za-z0-9_.\-]+", name):
@@ -96,7 +112,7 @@ def _safe_name(name: str) -> str:
 
 def _upsert_requirement(project_root: Path, kind: str, name: str) -> None:
     """Add `name` to requirements.yml under roles:/collections: (idempotent)."""
-    req = project_root / DEFAULT_REQUIREMENTS
+    req = requirements_file(project_root)
     data: dict = {"roles": [], "collections": []}
     if req.is_file():
         data = parse_requirements(req.read_text())
@@ -121,10 +137,10 @@ def add_dependency(project_root: Path, kind: str, name: str) -> dict:
     name = _safe_name(name)
     if kind == "role":
         out = _run(["ansible-galaxy", "role", "install", name,
-                    "--roles-path", str(project_root / "roles"), "--force"])
+                    "--roles-path", str(_inside(project_root, project_root / "roles")), "--force"])
     else:
         out = _run(["ansible-galaxy", "collection", "install", name,
-                    "-p", str(project_root / "collections"), "--force"])
+                    "-p", str(_inside(project_root, project_root / "collections")), "--force"])
     _upsert_requirement(project_root, kind, name)
     return {"output": out.strip(), "installed": list_installed(project_root)}
 
@@ -143,11 +159,11 @@ def remove_dependency(project_root: Path, kind: str, name: str) -> dict:
         if not ns or not coll:
             raise GalaxyError(f"collection name must be namespace.name, got {name!r}")
         target = project_root / "collections" / "ansible_collections" / ns / coll
-    if target.is_dir():
+    if _inside(project_root, target).is_dir():
         shutil.rmtree(target, ignore_errors=True)
 
     # drop from requirements.yml
-    req = project_root / DEFAULT_REQUIREMENTS
+    req = requirements_file(project_root)
     if req.is_file():
         data = parse_requirements(req.read_text())
         key = "roles" if kind == "role" else "collections"

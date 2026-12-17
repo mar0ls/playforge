@@ -10,7 +10,7 @@ from __future__ import annotations
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Iterable
-from urllib.parse import urlparse, urlunparse
+from urllib.parse import quote, urlparse, urlunparse
 import re
 import shutil
 import uuid
@@ -32,22 +32,6 @@ class ProjectPaths:
     project_id: str
     root: Path
 
-    @property
-    def inventories_dir(self) -> Path:
-        return self.root / "inventories"
-
-    @property
-    def roles_dir(self) -> Path:
-        return self.root / "roles"
-
-    @property
-    def group_vars_dir(self) -> Path:
-        return self.root / "group_vars"
-
-    @property
-    def host_vars_dir(self) -> Path:
-        return self.root / "host_vars"
-
 
 def _new_id() -> str:
     return uuid.uuid4().hex[:12]
@@ -65,10 +49,6 @@ def paths_for(project_id: str) -> ProjectPaths:
     if not root.exists():
         raise StorageError(f"project not found: {project_id}")
     return ProjectPaths(project_id=project_id, root=root)
-
-
-def list_projects() -> list[str]:
-    return sorted(p.name for p in settings.projects_dir.iterdir() if p.is_dir())
 
 
 def create_project(name: str) -> ProjectPaths:
@@ -201,6 +181,11 @@ def _resolve_safe(project_root: Path, relative: str) -> Path:
     return candidate
 
 
+def inside_project(project_root: Path, path: Path) -> bool:
+    """False for a symlink (imported or pulled) that points outside the project."""
+    return path.resolve().is_relative_to(project_root.resolve())
+
+
 def read_file(project_id: str, relative: str) -> str:
     pp = paths_for(project_id)
     target = _resolve_safe(pp.root, relative)
@@ -266,7 +251,7 @@ def commit_all(project_id: str, message: str, *, protect_secrets: bool = False) 
     if protect_secrets:
         secrets = [c for c in changed if _looks_secret(c)]
         if secrets:
-            gi = pp.root / ".gitignore"
+            gi = _resolve_safe(pp.root, ".gitignore")
             existing = gi.read_text().splitlines() if gi.is_file() else []
             additions = [s for s in secrets if s not in existing]
             if additions:
@@ -363,6 +348,7 @@ def _auth_url(url: str, username: str | None, token: str | None) -> str:
     credentials are supplied. The caller must never log or persist the result.
     """
     if username and token:
+        username, token = quote(username, safe=""), quote(token, safe="")
         p = urlparse(url)
         if p.scheme in ("http", "https"):
             netloc = f"{username}:{token}@{p.hostname}"
@@ -492,7 +478,7 @@ def walk_files(project_id: str) -> Iterable[Path]:
     """Yield every file in a project as a path relative to the project root."""
     pp = paths_for(project_id)
     for p in pp.root.rglob("*"):
-        if p.is_file() and ".git" not in p.parts:
+        if p.is_file() and ".git" not in p.parts and inside_project(pp.root, p):
             yield p.relative_to(pp.root)
 
 

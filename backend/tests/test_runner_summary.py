@@ -5,8 +5,7 @@ from app.core.runner import RunResult, summarize
 
 
 def _result(status="successful", rc=0, stats=None, failures=None):
-    return RunResult(status=status, rc=rc, stats=stats or {}, failures=failures or [],
-                     artifacts_dir="/tmp/x")
+    return RunResult(status=status, rc=rc, stats=stats or {}, failures=failures or [])
 
 
 def test_summary_all_ok():

@@ -608,10 +608,11 @@ async def preflight(payload: PreflightIn):
 
 
 @router.post("/preview")
-async def preview_run(payload: RunIn):
+async def preview_run(payload: RunIn,
+                      request: Request = None):  # type: ignore[assignment]
     """Dry-run in check mode: report which tasks would change on which hosts,
     without applying anything or writing a row to run history."""
-    req, _ = await _build_request(payload)
+    req, _ = await _build_request(payload, user_id=_actor_id(request))
     req.check = True
     req.syntax_check = False
     result = await run_playbook(req)
@@ -640,13 +641,16 @@ async def adhoc(payload: AdhocIn, request: Request = None):  # type: ignore[assi
 
     creds = await _resolve_credentials(payload.credential_ids, user_id=_actor_id(request),
                                        project_id=payload.project_id)
-    result = await run_adhoc(
-        payload.project_id, payload.host_pattern,
-        payload.module, payload.args, payload.inventory,
-        ssh_key_content=creds.get("ssh_key_content", ""),
-        ssh_password_content=creds.get("ssh_password_content", ""),
-        become_password_content=creds.get("become_password_content", ""),
-    )
+    try:
+        result = await run_adhoc(
+            payload.project_id, payload.host_pattern,
+            payload.module, payload.args, payload.inventory,
+            ssh_key_content=creds.get("ssh_key_content", ""),
+            ssh_password_content=creds.get("ssh_password_content", ""),
+            become_password_content=creds.get("become_password_content", ""),
+        )
+    except storage.StorageError as e:
+        raise HTTPException(400, str(e))
     return summarize(result)
 
 
@@ -674,27 +678,19 @@ async def run_ws(ws: WebSocket):
         await ws.close(code=4403)
         return
 
-    actor_id: int | None = None
-    if await users_core.multi_user_enabled():
-        # Not `session`: that name is the DB session later in this function.
-        auth_session = auth.read_token(ws.cookies.get(auth.SESSION_COOKIE))
-        user = (await users_core.get(auth_session.user_id)
-                if auth_session and auth_session.user_id else None)
-        if user is None or user.disabled:
-            await ws.close(code=4401)  # app-range unauthorized; reject before accept()
-            return
-        if not users_core.can(user.role, "run"):
-            await ws.close(code=4403)  # authenticated, but the role may not run
-            return
-        actor_id = user.id
-    elif auth.auth_enabled() and not auth.verify_token(ws.cookies.get(auth.SESSION_COOKIE)):
-        await ws.close(code=4401)
+    user = await users_core.from_token(ws.cookies.get(auth.SESSION_COOKIE))
+    if user is None:
+        await ws.close(code=4401)  # app-range unauthorized; reject before accept()
         return
+    if not users_core.can(user.role, "run"):
+        await ws.close(code=4403)  # authenticated, but the role may not run
+        return
+    actor_id = user.id
     await ws.accept()
     try:
         payload_dict = await ws.receive_json()
         run_in = RunIn(**payload_dict)
-        req, environment_id = await _build_request(run_in)
+        req, environment_id = await _build_request(run_in, user_id=actor_id)
     except HTTPException as e:
         await ws.send_json({"event": "error", "message": e.detail})
         await ws.close()

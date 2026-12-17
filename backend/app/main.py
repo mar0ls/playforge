@@ -1,4 +1,5 @@
 import asyncio
+import re
 import logging
 import os
 import secrets
@@ -6,7 +7,7 @@ from contextlib import asynccontextmanager
 from pathlib import Path
 from urllib.parse import urlparse
 
-from fastapi import FastAPI, Request, Form
+from fastapi import FastAPI, HTTPException, Request, Form
 from fastapi.responses import HTMLResponse, RedirectResponse, JSONResponse
 from fastapi.staticfiles import StaticFiles
 from fastapi.templating import Jinja2Templates
@@ -33,8 +34,6 @@ from app.models.db import init_db, SCHEMA_VERSION
 
 BASE_DIR = Path(__file__).resolve().parent
 templates = Jinja2Templates(directory=str(BASE_DIR / "templates"))
-# Available in every template so the nav can show a Logout link only when auth is on.
-templates.env.globals["auth_enabled"] = auth.auth_enabled
 # So the sidebar footer reports the real running version instead of a hardcoded one.
 templates.env.globals["app_version"] = __version__
 
@@ -79,6 +78,8 @@ def _csp(nonce: str) -> str:
         "default-src 'self'",
         f"script-src 'self' 'nonce-{nonce}' 'unsafe-eval'",
         "style-src 'self' 'unsafe-inline'",
+        # Monaco starts its language workers from blob: URLs.
+        "worker-src 'self' blob:",
         "img-src 'self' data:",
         "font-src 'self' data:",
         "connect-src 'self'",
@@ -109,43 +110,25 @@ def _deny(path: str, status: int, detail: str):
 async def require_login(request: Request, call_next):
     """Authenticate, then authorise.
 
-    Three modes, resolved per request so creating the first account switches the
-    app over without a restart:
-
-    * **accounts exist** — the cookie names a user; the role decides what they may
-      call (see core/authz).
-    * **no accounts, ANSIBLE_GUI_PASSWORD set** — the pre-existing shared-password
-      behaviour, unchanged. There is no user to attribute or restrict, so the
-      session is treated as full access.
-    * **neither** — no auth at all, as before.
-
-    The user is re-read from the database on every request rather than trusted
-    from the cookie, so disabling or deleting an account ends its sessions
-    immediately instead of at token expiry.
+    Every request outside the public paths needs a signed-in account. Until the
+    first one exists, everything leads to /setup. The user is re-read from the
+    database on every request, so disabling an account, changing its password or
+    signing out takes effect immediately rather than at token expiry.
     """
     path = request.url.path
-    if any(path == p or path.startswith(p + "/") or path.startswith(p) for p in _PUBLIC_PREFIXES):
+    if any(path == p or path.startswith(p + "/") for p in _PUBLIC_PREFIXES):
         return await call_next(request)
 
     from app.core import authz, users as users_core
 
-    multi_user = await users_core.multi_user_enabled()
+    if not await users_core.count():
+        if path.startswith("/api/"):
+            return JSONResponse(
+                {"detail": "create the administrator account at /setup first"}, status_code=401)
+        return RedirectResponse(url="/setup", status_code=303)
 
-    if not multi_user:
-        if not auth.auth_enabled():
-            request.state.user = None
-            return await call_next(request)
-        if not auth.verify_token(request.cookies.get(auth.SESSION_COOKIE)):
-            return _deny(path, 401, "authentication required")
-        request.state.user = None
-        return await call_next(request)
-
-    session = auth.read_token(request.cookies.get(auth.SESSION_COOKIE))
-    if session is None or session.user_id is None:
-        return _deny(path, 401, "authentication required")
-
-    user = await users_core.get(session.user_id)
-    if user is None or user.disabled:
+    user = await users_core.from_token(request.cookies.get(auth.SESSION_COOKIE))
+    if user is None:
         return _deny(path, 401, "authentication required")
 
     request.state.user = user
@@ -243,7 +226,7 @@ async def csrf_protect(request: Request, call_next):
     # from its second write onwards.
     if issued and response.headers.get("content-type", "").startswith("text/html"):
         response.set_cookie(csrf.COOKIE, nonce, max_age=7 * 24 * 3600, httponly=True,
-                            samesite="lax", secure=request.url.scheme == "https",
+                            samesite="lax", secure=auth.cookie_secure(request),
                             path="/")
     return response
 
@@ -341,10 +324,8 @@ def _form_token_ok(request: Request, csrf_token: str) -> bool:
     return nonce is None or csrf.verify(nonce, csrf_token)
 
 
-def _set_session(resp, request: Request, user_id: int | None = None):
-    secure = request.url.scheme == "https"
-    resp.set_cookie(auth.SESSION_COOKIE, auth.issue_token(user_id), max_age=7 * 24 * 3600,
-                    httponly=True, samesite="lax", secure=secure)
+def _set_session(resp, request: Request, user):
+    auth.set_session_cookie(resp, request, user.id, user.session_version)
     return resp
 
 
@@ -352,13 +333,11 @@ def _set_session(resp, request: Request, user_id: int | None = None):
 async def login_page(request: Request, error: str = ""):
     from app.core import users as users_core
 
-    multi_user = await users_core.multi_user_enabled()
-    if not multi_user and not auth.auth_enabled():
+    if not await users_core.count():
+        return RedirectResponse(url="/setup", status_code=303)
+    if await users_core.from_token(request.cookies.get(auth.SESSION_COOKIE)):
         return RedirectResponse(url="/", status_code=303)
-    if auth.verify_token(request.cookies.get(auth.SESSION_COOKIE)):
-        return RedirectResponse(url="/", status_code=303)
-    return templates.TemplateResponse(request, "login.html",
-                                      {"error": error, "multi_user": multi_user})
+    return templates.TemplateResponse(request, "login.html", {"error": error})
 
 
 def _client_ip(request: Request) -> str:
@@ -372,54 +351,38 @@ async def login_submit(request: Request, username: str = Form(""), password: str
                        csrf_token: str = Form("")):
     from app.core import users as users_core
 
-    multi_user = await users_core.multi_user_enabled()
-    if not multi_user and not auth.auth_enabled():
-        return RedirectResponse(url="/", status_code=303)
+    if not await users_core.count():
+        return RedirectResponse(url="/setup", status_code=303)
+
+    def _refuse(error: str, status: int, headers: dict | None = None):
+        return templates.TemplateResponse(request, "login.html", {"error": error},
+                                          status_code=status, headers=headers)
 
     # A form post can't carry a header, so the token comes from the body and is
     # checked here rather than in the middleware. A stale tab lands here too, so
     # it is re-rendered with an explanation instead of a bare 403.
     if not _form_token_ok(request, csrf_token):
-        return templates.TemplateResponse(
-            request, "login.html",
-            {"error": "This page expired. Reload and sign in again.",
-             "multi_user": multi_user},
-            status_code=403)
+        return _refuse("This page expired. Reload and sign in again.", 403)
 
-    # Throttling comes first in both modes: a locked-out client shouldn't get its
-    # password checked, and shouldn't learn whether a username exists either.
+    # Throttling comes first: a locked-out client shouldn't get its password
+    # checked, and shouldn't learn whether a username exists either.
     client = _client_ip(request)
     remaining = auth.lockout_remaining(client)
     if remaining > 0:
-        return templates.TemplateResponse(
-            request, "login.html",
-            {"error": f"Too many failed attempts. Try again in {int(remaining) + 1}s.",
-             "multi_user": multi_user},
-            status_code=429, headers={"Retry-After": str(int(remaining) + 1)})
+        return _refuse(f"Too many failed attempts. Try again in {int(remaining) + 1}s.", 429,
+                       {"Retry-After": str(int(remaining) + 1)})
 
-    if multi_user:
-        user = await users_core.authenticate(username, password)
-        ok, user_id = (user is not None), (user.id if user else None)
-        # Deliberately the same message for a bad username and a bad password.
-        error = "Wrong username or password."
-    else:
-        ok, user_id = auth.check_password(password), None
-        error = "Wrong password."
-
-    if ok:
+    user = await users_core.authenticate(username, password)
+    if user is not None:
         auth.record_success(client)
-        return _set_session(RedirectResponse(url="/", status_code=303), request, user_id)
+        return _set_session(RedirectResponse(url="/", status_code=303), request, user)
 
     penalty = auth.record_failure(client)
     if penalty > 0:
-        return templates.TemplateResponse(
-            request, "login.html",
-            {"error": f"Too many failed attempts. Try again in {int(penalty)}s.",
-             "multi_user": multi_user},
-            status_code=429, headers={"Retry-After": str(int(penalty))})
-    return templates.TemplateResponse(request, "login.html",
-                                      {"error": error, "multi_user": multi_user},
-                                      status_code=401)
+        return _refuse(f"Too many failed attempts. Try again in {int(penalty)}s.", 429,
+                       {"Retry-After": str(int(penalty))})
+    # Deliberately the same message for a bad username and a bad password.
+    return _refuse("Wrong username or password.", 401)
 
 
 @app.get("/setup", response_class=HTMLResponse)
@@ -476,13 +439,19 @@ async def setup_submit(request: Request, token: str = Form(""), username: str = 
     auth.record_success(client)
     bootstrap.clear_setup_token()
     logger.warning("first administrator %r created via /setup", user.username)
-    return _set_session(RedirectResponse(url="/", status_code=303), request, user.id)
+    return _set_session(RedirectResponse(url="/", status_code=303), request, user)
 
 
 @app.post("/logout")
 async def logout(request: Request, csrf_token: str = Form("")):
     if not _form_token_ok(request, csrf_token):
         return JSONResponse({"detail": "missing or invalid CSRF token"}, status_code=403)
+    from app.core import users as users_core
+
+    # Signing out revokes the account's cookies, not just this browser's copy.
+    user = await users_core.from_token(request.cookies.get(auth.SESSION_COOKIE))
+    if user is not None:
+        await users_core.end_sessions(user.id)
     resp = RedirectResponse(url="/login", status_code=303)
     resp.delete_cookie(auth.SESSION_COOKIE)
     return resp
@@ -498,8 +467,16 @@ async def projects_page(request: Request):
     return templates.TemplateResponse(request, "projects.html", {"active_nav": "projects"})
 
 
+def _require_project_id(project_id: str) -> None:
+    """These pages echo the id into markup and script expressions, so anything
+    that can't be a project id is turned away before it gets that far."""
+    if not re.fullmatch(r"[A-Za-z0-9_-]{1,64}", project_id):
+        raise HTTPException(404, "project not found")
+
+
 @app.get("/projects/{project_id}", response_class=HTMLResponse)
 async def project_page(request: Request, project_id: str):
+    _require_project_id(project_id)
     return templates.TemplateResponse(
         request, "project.html",
         {"project_id": project_id, "active_nav": "projects"},
@@ -508,6 +485,7 @@ async def project_page(request: Request, project_id: str):
 
 @app.get("/projects/{project_id}/runs/{run_id}", response_class=HTMLResponse)
 async def run_detail_page(request: Request, project_id: str, run_id: int):
+    _require_project_id(project_id)
     return templates.TemplateResponse(
         request, "run_detail.html",
         {"project_id": project_id, "run_id": run_id, "active_nav": "projects"},

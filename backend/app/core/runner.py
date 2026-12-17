@@ -11,6 +11,7 @@ import asyncio
 import json
 import os
 import re
+import shlex
 import shutil
 import tempfile
 from dataclasses import dataclass, field
@@ -19,7 +20,7 @@ from typing import Any, Callable
 
 import ansible_runner
 
-from app.core import storage
+from app.core import limits, storage
 
 
 @dataclass
@@ -47,7 +48,6 @@ class RunResult:
     rc: int
     stats: dict               # per-host counts: ok, changed, failures, unreachable, skipped
     failures: list[dict]      # parsed failed-event payloads
-    artifacts_dir: str        # where the runner stored raw events (for debugging)
     changes: list[dict] = field(default_factory=list)  # tasks reporting changed (drift in --check)
 
 
@@ -126,6 +126,24 @@ def _default_inventory(project_root: Path) -> Path | None:
     return None
 
 
+def _project_path(project_root: Path, relative: str) -> Path:
+    """A playbook or inventory for a run has to live inside its project: an
+    outside path would let a run request read other files through Ansible's error
+    messages. Links are resolved first."""
+    return storage._resolve_safe(project_root, relative)
+
+
+def _safe_limit(project_root: Path, limit: str) -> str:
+    """Ansible reads a file for *every* element of a limit that starts with `@`
+    ("all,@/etc/x"), so `@` is only accepted as the whole value, naming a file
+    inside the project."""
+    if "@" not in limit:
+        return limit
+    if not limit.startswith("@") or any(sep in limit for sep in ",:"):
+        raise storage.StorageError("in a limit, '@file' cannot be combined with other patterns")
+    return "@" + str(_project_path(project_root, limit[1:]))
+
+
 def _cleanup_private_dir(private_data_dir: Path) -> None:
     """Remove the runner's tempdir. Best-effort: a failure to clean up must never
     turn a successful run into an error."""
@@ -185,8 +203,9 @@ async def isolation_kwargs(project_root: Path) -> dict:
 def _runner_kwargs(req: RunRequest, private_data_dir: Path,
                    isolation: dict | None = None) -> dict:
     pp = storage.paths_for(req.project_id)
-    inventory_path = (pp.root / req.inventory) if req.inventory else _default_inventory(pp.root)
-    playbook_path = pp.root / req.playbook
+    inventory_path = (_project_path(pp.root, req.inventory) if req.inventory
+                      else _default_inventory(pp.root))
+    playbook_path = _project_path(pp.root, req.playbook)
 
     cmdline_parts: list[str] = []
     if req.tags:
@@ -194,7 +213,7 @@ def _runner_kwargs(req: RunRequest, private_data_dir: Path,
     if req.skip_tags:
         cmdline_parts += ["--skip-tags", ",".join(req.skip_tags)]
     if req.limit:
-        cmdline_parts += ["--limit", req.limit]
+        cmdline_parts += ["--limit", _safe_limit(pp.root, req.limit)]
     if req.check:
         cmdline_parts.append("--check")
     if req.syntax_check:
@@ -239,13 +258,15 @@ def _runner_kwargs(req: RunRequest, private_data_dir: Path,
             wg_paths[name] = str(kf)
         extravars["wireguard_keys"] = wg_paths
 
-    kwargs = {
+    kwargs: dict[str, Any] = {
         "private_data_dir": str(private_data_dir),
         "project_dir": str(pp.root),
         "playbook": str(playbook_path),
         "extravars": extravars,
         "envvars": _project_envvars(pp.root),
-        "cmdline": " ".join(cmdline_parts) if cmdline_parts else None,
+        # Quoted: ansible-runner splits this like a shell, so a `limit` of
+        # "all -e @/some/file" would otherwise add arguments of its own.
+        "cmdline": shlex.join(cmdline_parts) if cmdline_parts else None,
         "quiet": True,                 # we read events from disk, not stdout
         "json_mode": True,
     }
@@ -258,6 +279,8 @@ def _runner_kwargs(req: RunRequest, private_data_dir: Path,
     # and uses it via ssh-agent automatically. Empty / None means "no key injected".
     if req.ssh_key_content:
         kwargs["ssh_key"] = req.ssh_key_content
+    if limits.run_timeout_seconds():
+        kwargs["timeout"] = limits.run_timeout_seconds()
     if isolation:
         kwargs.update(isolation)
     return kwargs
@@ -307,6 +330,15 @@ class _EventCollector:
         return self.failures
 
 
+def _with_timeout_note(status: str, failures: list[dict]) -> list[dict]:
+    if status != "timeout":
+        return failures
+    minutes = limits.run_timeout_seconds() // 60
+    return [*failures, {"host": None, "task": "(run stopped)", "result": {
+        "msg": f"The run exceeded the {minutes} minute limit "
+               "(ANSIBLE_GUI_RUN_TIMEOUT_MINUTES) and was stopped."}, "stderr": ""}]
+
+
 async def run_playbook(
     req: RunRequest,
     on_event: Callable[[dict], None] | None = None,
@@ -342,19 +374,23 @@ async def run_playbook(
         kwargs = _runner_kwargs(req, private_data_dir, isolation=isolation)
         return ansible_runner.run(event_handler=_event_handler, cancel_callback=_should_cancel, **kwargs)
 
+    if not await limits.acquire(_should_cancel):
+        _cleanup_private_dir(private_data_dir)
+        return RunResult(status="canceled", rc=-1, stats={}, failures=[])
     try:
         runner = await loop.run_in_executor(None, _run_blocking)
     except Exception as exc:
         _cleanup_private_dir(private_data_dir)
         return RunResult(status="failed", rc=-1, stats={},
-                         failures=[{"error": str(exc)}], artifacts_dir="")
+                         failures=[{"error": str(exc)}])
+    finally:
+        limits.release()
 
     result = RunResult(
         status=runner.status,
         rc=runner.rc,
         stats=runner.stats or {},
-        failures=collector.finalize(runner.status),
-        artifacts_dir="",
+        failures=_with_timeout_note(runner.status, collector.finalize(runner.status)),
         changes=collector.changes,
     )
     # Sweep the tempdir — it held ephemeral vault/ssh keys for this run.
@@ -375,17 +411,20 @@ def run_playbook_sync(req: RunRequest, isolation: dict | None = None) -> RunResu
         collector.capture(event)
         return True
 
+    limits.acquire_blocking()
     try:
         kwargs = _runner_kwargs(req, private_data_dir, isolation=isolation)
         runner = ansible_runner.run(event_handler=_event_handler, **kwargs)
     except Exception as exc:
         _cleanup_private_dir(private_data_dir)
         return RunResult(status="failed", rc=-1, stats={},
-                         failures=[{"error": str(exc)}], artifacts_dir="")
+                         failures=[{"error": str(exc)}])
+    finally:
+        limits.release()
 
     result = RunResult(status=runner.status, rc=runner.rc, stats=runner.stats or {},
-                       failures=collector.finalize(runner.status),
-                       artifacts_dir="", changes=collector.changes)
+                       failures=_with_timeout_note(runner.status,
+                                                   collector.finalize(runner.status)), changes=collector.changes)
     _cleanup_private_dir(private_data_dir)
     return result
 
@@ -408,7 +447,8 @@ async def run_adhoc(project_id: str, host_pattern: str, module: str, args: str =
     loop = asyncio.get_running_loop()
     private_data_dir = Path(tempfile.mkdtemp(prefix="ansible-adhoc-"))
     pp = storage.paths_for(project_id)
-    inventory_path = (pp.root / inventory) if inventory else _default_inventory(pp.root)
+    inventory_path = (_project_path(pp.root, inventory) if inventory
+                      else _default_inventory(pp.root))
     failures: list[dict] = []
 
     def _capture(event: dict) -> bool:
@@ -446,20 +486,26 @@ async def run_adhoc(project_id: str, host_pattern: str, module: str, args: str =
             become_file = private_data_dir / "become_pass"
             become_file.write_text(become_password_content)
             become_file.chmod(0o600)
-            adhoc_kwargs["cmdline"] = f"--become-password-file {become_file}"
+            adhoc_kwargs["cmdline"] = shlex.join(["--become-password-file", str(become_file)])
 
         if ssh_key_content:
             adhoc_kwargs["ssh_key"] = ssh_key_content
 
+        if limits.run_timeout_seconds():
+            adhoc_kwargs["timeout"] = limits.run_timeout_seconds()
         if isolation:
             adhoc_kwargs.update(isolation)
 
         return ansible_runner.run(**adhoc_kwargs)
 
     try:
-        runner = await loop.run_in_executor(None, _run_blocking)
+        await limits.acquire()
+        try:
+            runner = await loop.run_in_executor(None, _run_blocking)
+        finally:
+            limits.release()
         return RunResult(status=runner.status, rc=runner.rc, stats=runner.stats or {},
-                         failures=failures, artifacts_dir="")
+                         failures=_with_timeout_note(runner.status, failures))
     finally:
         _cleanup_private_dir(private_data_dir)
 

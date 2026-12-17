@@ -3,6 +3,80 @@
 All notable changes to Playforge are documented here. The format loosely follows
 [Keep a Changelog](https://keepachangelog.com/); versions are tagged in git.
 
+## [2.0.0] — 2026-12-17
+
+### Changed — action needed when upgrading
+- **Signing in now always takes an account.** The open mode and the shared
+  password (`ANSIBLE_GUI_PASSWORD`) are gone. Without accounts, open `/setup`
+  after upgrading. Existing sessions end. Scripts calling the API must sign in.
+- New passwords need at least 12 characters with lower and upper case, a digit and
+  a special character. Existing passwords keep working.
+- A run's playbook and inventory must be inside its project.
+- Runs stop after 60 minutes and at most 4 execute at once (configurable).
+
+### Security
+- Signing out or changing a password now ends the account's sessions.
+- The session cookie is `Secure` behind a TLS proxy that sends
+  `X-Forwarded-Proto`.
+- `limit` and tags can no longer add arguments to `ansible-playbook`, and a
+  limit cannot read a file outside the project.
+- Removing a Galaxy role could delete a directory outside the project when
+  `roles/` was a symlink.
+- **Fixed a reflected cross-site scripting flaw in the project and run pages.** The
+  project id from the URL was placed inside a script expression, so a crafted
+  link could run JavaScript in the session of whoever opened it. Ids are now
+  validated and encoded. Upgrading is recommended.
+- **Fixed: any signed-in user, including `viewer`, could read any file the app
+  can read**, `master.key` among them, through the Galaxy tab's requirements
+  path. Upgrade, and if untrusted people had accounts, rotate stored credentials.
+- **Linting is sandboxed and needs the `run` capability.** `ansible-lint` loads
+  the plugins a repository ships, so opening a file executed its code, with the
+  app's secrets in reach.
+- Symlinks in a project that point outside it are no longer indexed for the AI
+  assistant, read by inventory preview or written through by Galaxy.
+- A git remote beginning with `-` is refused; git would read it as an option.
+- Updated `filelock` and `wcmatch`, which had published vulnerabilities.
+- Nothing but `/setup` answers before the first account exists; previously the
+  whole API did, and an administrator could be created without the setup token.
+- "Import from path" refuses the app's data directory and its parents (except
+  `/data/import`), which copied `master.key` into a project.
+- Scheduled runs now use the template's credentials, extra vars and environment,
+  and honour a project's "protect secrets" option.
+- Added a STRIDE threat model: `docs/threat-model/STRIDE.md`.
+
+### Fixed
+- A made-up module inside an installed collection was reported as "collection
+  not installed" instead of as not existing.
+- A crashed linter showed the file as clean.
+- A disabled account's cookie caused a redirect loop on the sign-in page.
+- Deleting a project left its schedules behind.
+- Git usernames and tokens containing `@`, `/` or `#` broke the remote URL.
+- Credential use from the live run view was audited without the user.
+- **OpenAI-compatible servers (vLLM and others).** An API key is no longer required
+  for a custom base URL; a missing `/v1` is added; requests are reshaped when the
+  server rejects `system` messages, `max_tokens` or JSON mode; reasoning models
+  no longer cause an internal server error; streaming tolerates usage chunks.
+- Model errors now return `502` with the server's own explanation instead of a
+  bare `500`.
+- Per-file history in the editor was broken (it shared state with run history).
+- The editor's background workers were blocked by the Content-Security-Policy.
+- Script errors on every page from the closed "save snippet" dialog.
+- "Re-run with same parameters" opened the project and ignored the parameters.
+- "Suggest fix" could offer a fragment of a playbook as a replacement for the file.
+- The agent could finish over an invalid module, or claim a dry run it never ran,
+  without any warning.
+- Replies cut off by the token limit are requested again; streamed `<think>`
+  blocks are no longer shown.
+- A lost connection in agent mode now shows an error.
+- System panels reported "single-user" even with accounts enabled.
+
+### Changed
+- Refreshed interface: new visual style, consistent icons, rewritten labels and
+  messages, project names in breadcrumbs.
+- New logo and browser-tab icon.
+- Model names can be typed freely, not only picked from a list.
+- `docker-compose.yml` maps `host.docker.internal` on Linux.
+
 ## [1.1.1] — 2026-10-24
 
 ### Changed

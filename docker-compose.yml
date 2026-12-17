@@ -1,7 +1,7 @@
 services:
   app:
     # Published multi-arch image (amd64 + arm64). Pin a version in .env for
-    # reproducible upgrades: PLAYFORGE_VERSION=1.0.1. `latest` only ever moves to
+    # reproducible upgrades: PLAYFORGE_VERSION=2.0.0. `latest` only ever moves to
     # a stable release, never a prerelease.
     # To build from source instead:
     #   docker compose -f docker-compose.yml -f docker-compose.dev.yml up --build
@@ -9,6 +9,10 @@ services:
     container_name: playforge
     ports:
       - "8765:8765"
+    # Lets the app reach model servers (vLLM, Ollama) on the Docker host under this
+    # name on Linux too; Docker Desktop provides it already.
+    extra_hosts:
+      - "host.docker.internal:host-gateway"
     volumes:
       # State (projects, git repos, sqlite) lives on the host so it survives rebuilds.
       - ./data:/data
@@ -23,9 +27,17 @@ services:
     environment:
       ANSIBLE_GUI_DATA_DIR: /data
       ANSIBLE_GUI_HOST: 0.0.0.0
-      # Password protection. Leave UNSET for the old single-user-local behaviour
-      # (no login). Set it to require a password + session cookie for every request.
-      ANSIBLE_GUI_PASSWORD: ${ANSIBLE_GUI_PASSWORD:-}
+      # The first administrator. Leave unset to create it at /setup with the token
+      # from the log. Password: 12+ characters, lower and upper case, digit, special.
+      ANSIBLE_GUI_ADMIN_USER: ${ANSIBLE_GUI_ADMIN_USER:-}
+      ANSIBLE_GUI_ADMIN_PASSWORD: ${ANSIBLE_GUI_ADMIN_PASSWORD:-}
+      # A run is stopped after this many minutes; more runs than the parallel
+      # limit wait their turn. 0 switches either limit off.
+      ANSIBLE_GUI_RUN_TIMEOUT_MINUTES: ${ANSIBLE_GUI_RUN_TIMEOUT_MINUTES:-60}
+      ANSIBLE_GUI_MAX_PARALLEL_RUNS: ${ANSIBLE_GUI_MAX_PARALLEL_RUNS:-4}
+      # Session cookies get `Secure` over HTTPS, including behind a proxy that
+      # sends X-Forwarded-Proto. Set to 1 if yours does not send it.
+      ANSIBLE_GUI_COOKIE_SECURE: ${ANSIBLE_GUI_COOKIE_SECURE:-}
       # Credential master key (Fernet, base64 32 bytes). Leave unset and one is
       # generated to /data/master.key on first start. Set this for production /
       # multi-host deploys where you don't want the key on the data volume.

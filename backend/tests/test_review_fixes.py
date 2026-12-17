@@ -220,23 +220,22 @@ class _FakeWS:
         raise RuntimeError("should not get here in the rejection test")
 
 
-async def test_ws_rejects_unauthenticated_when_password_set(monkeypatch):
+async def test_ws_rejects_a_connection_without_a_session(clean_users):
     from app.api.runs import run_ws
-    from app.core import auth
-    monkeypatch.setattr(auth, "auth_enabled", lambda: True)
-    monkeypatch.setattr(auth, "verify_token", lambda tok: False)  # no/invalid cookie
+    from app.models.db import init_db
+
+    await init_db()
     ws = _FakeWS(cookies={})
     await run_ws(ws)
     assert ws.closed_code == 4401      # rejected with app-range unauthorized
     assert ws.accepted is False        # and never accepted → no playbook can run
 
 
-async def test_ws_allows_open_instance(monkeypatch):
-    # Auth disabled (no password) → WS must still work (single-user local mode).
+async def test_ws_accepts_a_signed_in_operator(admin_cookie):
     from app.api.runs import run_ws
     from app.core import auth
-    monkeypatch.setattr(auth, "auth_enabled", lambda: False)
-    ws = _FakeWS(cookies={})
+
+    ws = _FakeWS(cookies={auth.SESSION_COOKIE: admin_cookie})
     with pytest.raises(RuntimeError):   # gets past the guard, into receive_json()
         await run_ws(ws)
     assert ws.accepted is True

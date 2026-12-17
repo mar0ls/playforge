@@ -78,14 +78,25 @@ jobs:
           # Braces matter: in zsh `$IMAGE:latest` is the `:l` modifier plus "atest",
           # which publishes `playforgeatest` without erroring. Actions runs bash.
           tags="${IMAGE}:${version}"
+          latest=false
           case "$version" in
             *-*) echo "prerelease — publishing ${version} only" ;;
-            *)   tags="${tags},${IMAGE}:${version%.*},${IMAGE}:latest" ;;
+            *)
+              tags="${tags},${IMAGE}:${version%.*}"
+              # A patch on an older line (1.1.2 after 2.0.0) must not take `latest`.
+              newest="$(git ls-remote --tags --refs origin 'v*' \
+                | sed -n 's|.*refs/tags/v\([0-9]*\.[0-9]*\.[0-9]*\)$|\1|p' | sort -V | tail -n 1)"
+              if [ "$newest" = "$version" ]; then
+                tags="${tags},${IMAGE}:latest"
+                latest=true
+              fi
+              ;;
           esac
 
           echo "version=$version" >> "$GITHUB_OUTPUT"
           echo "base=$base" >> "$GITHUB_OUTPUT"
           echo "tags=$tags" >> "$GITHUB_OUTPUT"
+          echo "latest=$latest" >> "$GITHUB_OUTPUT"
           echo "Publishing: $tags"
 
       - uses: docker/setup-qemu-action@99012661954931238ded8c8b007157a8430204e1 # v4.4.0
@@ -153,6 +164,7 @@ jobs:
           # Or GitHub shows a release candidate as the current release.
           prerelease: ${{ contains(steps.v.outputs.version, '-') }}
           generate_release_notes: true
+          make_latest: ${{ steps.v.outputs.latest }}
           body: |
             ```bash
             docker pull ${{ env.IMAGE }}:${{ steps.v.outputs.version }}

@@ -5,14 +5,14 @@ import tempfile
 import zipfile
 from datetime import datetime
 from pathlib import Path
-from urllib.parse import urlparse, urlunparse
+from urllib.parse import quote, urlparse, urlunparse
 
 from fastapi import APIRouter, HTTPException, UploadFile, File, Form, Request
 from pydantic import BaseModel
 from sqlalchemy import select
 from git import Repo, GitCommandError
 
-from app.core import storage
+from app.core import project_index, storage
 from app.core import credentials as cred_store
 from app.core import vault
 from app.core import galaxy
@@ -27,9 +27,11 @@ from app.core.inventory_writer import (
     resolve_hosts_file,
 )
 from app.core.lint import lint_file
+from app.core.config import settings
 from app.core.playbook_builder import BuilderError, build_playbook, preview as preview_playbook
 from app.core.playbook_tags import collect as collect_tags
-from app.models.db import SessionLocal, Project, Run, Credential
+from app.core.scheduler import unsync_schedule
+from app.models.db import SessionLocal, Project, Run, Credential, Schedule
 
 
 router = APIRouter(prefix="/api/projects", tags=["projects"])
@@ -46,6 +48,8 @@ _ALLOWED_CLONE_SCHEMES = ("http", "https", "ssh", "git")
 def _validate_clone_url(url: str) -> None:
     """Refuse a git clone/remote URL that isn't a plain network remote."""
     head = url.split("/", 1)[0]
+    if url.startswith("-"):
+        raise HTTPException(400, "url must not start with '-': git would read it as an option")
     if "::" in head:
         raise HTTPException(400, "git transport helpers (e.g. ext::) are not allowed")
     scheme = urlparse(url).scheme.lower()
@@ -152,7 +156,7 @@ async def import_git(payload: ImportGitIn):
         parsed = urlparse(url)
         if parsed.scheme not in ("http", "https"):
             raise HTTPException(400, "username/token only work with http(s) URLs; for SSH use the agent socket")
-        netloc = f"{payload.username}:{payload.token}@{parsed.hostname}"
+        netloc = f"{quote(payload.username, safe='')}:{quote(payload.token, safe='')}@{parsed.hostname}"
         if parsed.port:
             netloc += f":{parsed.port}"
         auth_url = urlunparse(parsed._replace(netloc=netloc))
@@ -193,6 +197,19 @@ async def import_git(payload: ImportGitIn):
                           created_at=project.created_at)
 
 
+def _refuse_app_data(source: Path) -> None:
+    """A local import must not reach the app's own state: copying it would put the
+    master key and database into a project, and copying a parent of the projects
+    directory recurses into its own destination. `<data>/import` stays open."""
+    source = source.resolve()
+    data = settings.data_dir.resolve()
+    if source.is_relative_to(data / "import"):
+        return
+    if source.is_relative_to(data) or data.is_relative_to(source):
+        raise HTTPException(400, f"cannot import the application's own data directory; "
+                                 f"put the project under {data / 'import'}")
+
+
 @router.post("/import-path", response_model=ProjectOut)
 async def import_path(payload: ImportPathIn):
     """Import an existing Ansible project from a local directory path on the server."""
@@ -203,6 +220,7 @@ async def import_path(payload: ImportPathIn):
         raise HTTPException(404, f"path does not exist: {source}")
     if not source.is_dir():
         raise HTTPException(400, f"not a directory: {source}")
+    _refuse_app_data(source)
 
     name = payload.name or source.name
     try:
@@ -272,9 +290,16 @@ async def delete_project(project_id: str):
         project = await session.get(Project, project_id)
         if project is None:
             raise HTTPException(404, "project not found")
+        schedules = (await session.execute(
+            select(Schedule).where(Schedule.project_id == project_id))).scalars().all()
+        for schedule in schedules:
+            await session.delete(schedule)
         await session.delete(project)
         await session.commit()
+    for schedule in schedules:
+        unsync_schedule(schedule.id)
     storage.delete_project(project_id)
+    project_index.invalidate(project_id)
     return {"deleted": project_id}
 
 
@@ -407,7 +432,10 @@ async def galaxy_status(project_id: str, requirements_path: str = "requirements.
         paths = storage.paths_for(project_id)
     except storage.StorageError as e:
         raise HTTPException(404, str(e))
-    req = paths.root / requirements_path
+    try:
+        req = galaxy.requirements_file(paths.root, requirements_path)
+    except galaxy.GalaxyError as e:
+        raise HTTPException(400, str(e))
     return {
         "requirements_path": requirements_path,
         "requirements": req.read_text() if req.is_file() else None,
@@ -549,7 +577,7 @@ async def generate_runbook(project_id: str):
     except storage.StorageError as e:
         raise HTTPException(404, str(e))
     if not await ai.ai_enabled():
-        raise HTTPException(503, "AI helper not configured. Go to Settings → AI helper to set it up.")
+        raise HTTPException(503, "The AI assistant is not configured. Set up a provider in Settings.")
 
     d = detect_project(paths.root)
     parts: list[str] = []
@@ -571,7 +599,8 @@ async def generate_runbook(project_id: str):
     try:
         return await ai.generate_runbook(context, project_name=name)
     except Exception as e:
-        raise HTTPException(500, f"runbook generation failed: {e}")
+        status, message = ai.describe_error(e)
+        raise HTTPException(status, f"Runbook generation failed: {message}")
 
 
 @router.get("/{project_id}/detected")
@@ -675,6 +704,8 @@ def add_inventory_host(project_id: str, payload: InventoryHostIn):
     except FileNotFoundError as e:
         raise HTTPException(404, str(e))
 
+    if not storage.inside_project(paths.root, hosts_file):
+        raise HTTPException(400, "inventory path escapes project")
     text = hosts_file.read_text()
     # resolve_hosts_file() returns a symlink-resolved path, so compare against the
     # equally-resolved root — otherwise relative_to() raises when the data dir

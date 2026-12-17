@@ -1,17 +1,59 @@
-[![CI](https://github.com/mar0ls/playforge/actions/workflows/ci.yml/badge.svg)](https://github.com/mar0ls/playforge/actions/workflows/ci.yml) [![codecov](https://codecov.io/gh/mar0ls/playforge/graph/badge.svg)](https://codecov.io/gh/mar0ls/playforge)
+<p align="center">
+  <img src="backend/app/static/img/mark.svg" width="96" alt="Playforge logo">
+</p>
 
-# Playforge
+<h1 align="center">Playforge</h1>
 
-![Playforge — generating a playbook, streamed token-by-token and self-checked](assets/demo.gif)
+<p align="center">
+  <strong>Self-hosted web console for Ansible, with an AI assistant that checks its own output.</strong><br>
+  One container. No Postgres, Redis or Receptor.
+</p>
 
-A self-hosted web UI for managing and running Ansible — a simpler, friendlier AWX
-that runs from a single `docker compose up`, with no Postgres, Redis or Receptor.
+<p align="center">
+  <a href="https://github.com/mar0ls/playforge/actions/workflows/ci.yml"><img src="https://github.com/mar0ls/playforge/actions/workflows/ci.yml/badge.svg" alt="CI"></a>
+  <a href="https://codecov.io/gh/mar0ls/playforge"><img src="https://codecov.io/gh/mar0ls/playforge/graph/badge.svg" alt="Coverage"></a>
+  <a href="https://hub.docker.com/r/mar0ls/playforge"><img src="https://img.shields.io/docker/pulls/mar0ls/playforge" alt="Docker pulls"></a>
+  <a href="LICENSE"><img src="https://img.shields.io/badge/license-GPL--3.0-blue" alt="GPL-3.0"></a>
+</p>
 
-What makes it different is the **AI layer that checks its own output**. Most tools
-either don't have AI or trust it blindly. Playforge generates playbooks from plain
-language, then verifies them: it flags modules that don't exist, catches logic
-mistakes a model misses (SSH/UFW lockout, destructive ops, malformed `vars`), and
-grounds every answer in your real modules and files — fully offline.
+<p align="center">
+  <a href="#quick-start">Quick start</a> ·
+  <a href="#features">Features</a> ·
+  <a href="#ai-providers">AI providers</a> ·
+  <a href="#access-control">Access control</a> ·
+  <a href="SECURITY.md">Security</a> ·
+  <a href="docs/threat-model/STRIDE.md">Threat model</a> ·
+  <a href="CHANGELOG.md">Changelog</a>
+</p>
+
+![Playforge dashboard](assets/screen.png)
+
+## See it work
+
+A real session, recorded against a local model served by Ollama (`deepseek-r1:14b`
+here; waiting time is fast-forwarded): the assistant writes a playbook, then the
+agent fixes a failed run and the fixed playbook is run again.
+
+Playforge is not tied to that model. It works with any model Anthropic, OpenAI,
+Ollama or an OpenAI-compatible server such as vLLM can serve (see
+[AI providers](#ai-providers)); how well the agent does depends on the model.
+
+![Generating a playbook and fixing a failed run with the agent](assets/demo.gif)
+
+This model also reports a dry run it never performed. Playforge states that the
+change was not verified, next to the model's own summary.
+
+## Why Playforge
+
+| Runs anywhere | Keeps you in control | AI you can check |
+|---|---|---|
+| One `docker compose up`, state in one directory, works air-gapped. | Every project is a git repository. Every save is a commit you can diff or restore. | Module names are verified against `ansible-doc`, and a rule engine flags lockouts and destructive tasks. |
+
+## Screenshots
+
+| Editor with inline lint and file history | Failed run with per-host results |
+|---|---|
+| ![Playbook editor](assets/editor.png) | ![Run details](assets/run.png) |
 
 ## Features
 
@@ -27,14 +69,21 @@ grounds every answer in your real modules and files — fully offline.
 - Cron scheduler in-process (APScheduler — no extra worker), run templates,
   environments, ad-hoc commands.
 
+**Accounts & limits**
+- Accounts with admin, operator and viewer roles; sign-out and password changes
+  revoke sessions.
+- A run timeout and a cap on parallel runs, with a queue for the rest.
+- An audit log of account changes, secret reads and agent actions.
+
 **Secrets**
 - Credentials (SSH keys, SSH passwords, vault/become passwords, WireGuard)
   encrypted at rest with Fernet.
 - Ansible Vault for in-repo secrets — encrypt/decrypt/view from the UI.
 
 **Editor & dependencies**
-- Monaco editor with inline ansible-lint, per-file commit history (View / Restore
-  past versions), structured inventory editing (INI + YAML).
+- Monaco editor with inline ansible-lint, sandboxed because it loads the
+  project's own plugins (needs Linux 5.13 or newer on the Docker host), per-file
+  commit history (View / Restore past versions), structured inventory editing (INI + YAML).
 - Playbook builder (simple → advanced: handlers, loops, `serial`, `become` per task).
 - Ansible Galaxy: install/remove roles & collections by name or from `requirements.yml`.
 
@@ -50,13 +99,14 @@ grounds every answer in your real modules and files — fully offline.
 - **Per-schedule timezone** — cron expressions interpret in any IANA timezone
   (`Europe/Warsaw`, `America/New_York`, …); next-fire times honour DST.
 
-**✨ AI assistant (the part that's actually unique)**
+**AI assistant**
 - **Chat** on every page (slide-out dock) and a full page — *one shared conversation*,
   live-synced and remembered across refreshes. Replies stream in token-by-token.
 - **Agent mode**: a tool-using agent that actually works on a project — it inspects
   files, writes/edits/moves them, installs collections, and can **dry-run (`--check`)
   or run** a playbook, then read the failures and fix them. It uses the
-  self-checking layers below (it won't finish on a hallucinated module), every change
+  self-checking layers below (a hallucinated module is sent back for correction, and
+  flagged to you if it survives), every change
   is a separate git commit you can revert, and each capability is opt-in
   (read-only → "allow changes" → "allow delete / web").
 - **NL → playbook**: describe what you want, get a reviewable spec + YAML.
@@ -76,19 +126,12 @@ grounds every answer in your real modules and files — fully offline.
     project's real file contents. Works offline; optional web-fetch from
     docs.ansible.com when you allow it.
 
-Pluggable model backends: Anthropic, OpenAI (or any OpenAI-compatible endpoint),
-or a local **Ollama** server.
-
-## Screenshots
-
-![Playforge dashboard](assets/screen.png)
-
 ## Quick start
 
 ```bash
 git clone https://github.com/mar0ls/playforge.git
 cd playforge
-cp .env.example .env   # optional — for a password, AI keys, etc.
+cp .env.example .env   # optional — for the first admin account, AI keys, etc.
 docker compose up -d   # → http://127.0.0.1:8765
 ```
 
@@ -97,43 +140,93 @@ also runs on its own if you'd rather not clone — download that one file and ru
 `docker compose up -d` next to it.
 
 `curl -s localhost:8765/health` reports the running version and schema version.
-Pin a version with `PLAYFORGE_VERSION=1.0.1` in `.env`; `latest` only ever moves
+Pin a version with `PLAYFORGE_VERSION=2.0.0` in `.env`; `latest` only ever moves
 to a stable release.
 
-The `.env` step is optional: with no `.env` the app runs single-user/local with no
-AI. Configure the AI helper under **Settings → AI helper** at runtime, or set
-`OLLAMA_URL` / `ANTHROPIC_API_KEY` / `OPENAI_API_KEY` in `.env`. State (projects,
-git repos, SQLite) lives under `./data` on the host and survives rebuilds.
+The `.env` step is optional: with no `.env` you create the administrator account
+at `/setup` on first start, and there is no AI until you configure a provider.
 
-### Access control
+## AI providers
 
-Three modes, decided by what exists — no flag to set:
+Choose a provider under **Settings → AI assistant**. Settings take effect
+immediately; `ANTHROPIC_API_KEY`, `OPENAI_API_KEY` and `OLLAMA_URL` in `.env`
+serve as defaults.
 
-| Accounts | `ANSIBLE_GUI_PASSWORD` | Behaviour |
-|---|---|---|
-| yes | — | Sign in with a username; the role decides what you can do |
-| no | set | One shared password, full access |
-| no | unset | No login at all (single-user local) |
+| Provider | What you need |
+|---|---|
+| Anthropic | API key |
+| OpenAI | API key |
+| OpenAI-compatible (vLLM, LiteLLM, LocalAI, …) | Base URL and model name; API key only if the server requires one |
+| Ollama | Server URL and a pulled model |
 
-Roles are **admin**, **operator** and **viewer**: viewer reads, operator also runs
-playbooks and edits files, admin also manages credentials, users and settings.
-Every API route declares the capability it needs, and an unmapped route denies
-everyone.
+### vLLM and other OpenAI-compatible servers
 
-Creating the first administrator, either way:
+The model server can run on a different machine, for example a GPU host on the
+same network:
 
 ```bash
-# automated deploys — set in .env or your orchestrator
-ANSIBLE_GUI_ADMIN_USER=admin
-ANSIBLE_GUI_ADMIN_PASSWORD=...        # or ANSIBLE_GUI_ADMIN_PASSWORD_FILE=/run/secrets/pw
+# on the GPU host (192.168.1.50 in this example)
+vllm serve Qwen/Qwen3-8B --host 0.0.0.0 --port 8000   # add --api-key <secret> to require one
 
-# or, with neither set, open /setup and paste the token from the log
-docker compose logs app | grep "SETUP TOKEN"
+# on the Playforge host: check that the container can reach it
+docker compose exec app curl -s http://192.168.1.50:8000/v1/models
 ```
 
-The setup page needs that token because the port is published on `0.0.0.0`:
-without it, anyone who reached the port between `docker compose up` and your
-browser could claim the instance.
+In **Settings** select *OpenAI (or compatible)*, set **Base URL** to
+`http://192.168.1.50:8000/v1`, click **Refresh models**, pick one and save. If
+the server runs on the Docker host itself, use
+`http://host.docker.internal:8000/v1` instead. If the `curl` check fails, open
+the port in the GPU host's firewall.
+
+Playforge adapts to what the server accepts: models without a `system` role,
+servers without JSON mode, small context windows and reasoning models that
+return their thinking separately.
+
+| Message | What to do |
+|---|---|
+| *Cannot reach the model server* | From inside the container `localhost` is the container. Use `host.docker.internal` or the server's address. |
+| *answered 404* | The model name must match what the server serves. Use **Refresh models**. |
+| *answered 401 / 403* | Enter the key the server was started with. |
+| *used its whole token budget* | A reasoning model never reached the answer. Disable thinking on the server, or raise its context length. |
+
+Agent mode and playbook generation depend on the model following instructions;
+small models may answer in chat but fail at multi-step tasks.
+
+## Access control
+
+Signing in always takes an account. Roles are **admin**, **operator** and
+**viewer**: viewer reads, operator also runs playbooks and edits files, admin
+also manages credentials, users and settings. Every API route declares the
+capability it needs, and an unmapped route denies everyone.
+
+On first start, create the administrator, who then adds the other accounts on the
+**Users** page:
+
+```bash
+# open /setup and paste the token from the log
+docker compose logs app | grep "SETUP TOKEN"
+
+# or, for automated deploys, set in .env or your orchestrator
+ANSIBLE_GUI_ADMIN_USER=admin
+ANSIBLE_GUI_ADMIN_PASSWORD=...        # or ANSIBLE_GUI_ADMIN_PASSWORD_FILE=/run/secrets/pw
+```
+
+Until that account exists nothing else is reachable. The token is there because
+the port is published on `0.0.0.0`: without it, whoever got there first could
+claim the instance.
+
+Passwords need at least 12 characters with a lowercase letter, an uppercase
+letter, a digit and a special character. Signing out, or changing a password,
+ends every session of that account.
+
+Behind a TLS proxy, make sure it sends `X-Forwarded-Proto` so the session cookie
+is marked `Secure`, or set `ANSIBLE_GUI_COOKIE_SECURE=1`.
+
+Runs are stopped after 60 minutes (`ANSIBLE_GUI_RUN_TIMEOUT_MINUTES`), and at
+most 4 execute at once (`ANSIBLE_GUI_MAX_PARALLEL_RUNS`); the rest wait.
+
+**Upgrading from 1.x:** the open mode and `ANSIBLE_GUI_PASSWORD` are gone. If
+you had no accounts, open `/setup` after the upgrade. Existing sessions end.
 
 Failed logins are throttled per client address — 5 attempts, then a lockout
 doubling from 30s to 15 minutes.
@@ -163,7 +256,7 @@ stored credentials are gone.**
 
 ```bash
 scripts/backup.sh                    # → ./backups/playforge-backup-<version>-<stamp>.tar.gz
-docker compose up --build -d
+docker compose pull && docker compose up -d
 curl -s localhost:8765/health        # version + schema_version
 ```
 
@@ -193,7 +286,8 @@ existing directory aside rather than deleting it.
 See it end to end without a remote host:
 
 ```bash
-scripts/demo.sh   # creates a project + a deliberately failing run on localhost
+# creates a project + a deliberately failing run on localhost
+PLAYFORGE_USER=admin PLAYFORGE_PASSWORD='...' scripts/demo.sh
 ```
 
 It prints a run URL — open it and click **Fix with agent**: the agent reads the
@@ -245,6 +339,7 @@ Run a full API-level regression for a dockerized VM lab (preflight + multiple
 playbook runs + JSON report suitable for CI):
 
 ```bash
+export PLAYFORGE_USER=<operator> PLAYFORGE_PASSWORD='<password>'   # it signs in first
 PROJECT_ID=<your_project_id> make lab-regression
 ```
 
@@ -266,7 +361,7 @@ make lab-regression
 The command exits non-zero when preflight fails or any run is not `ok`/
 `successful`.
 
-The test suite (840+ cases) runs in CI on every push and PR, with a coverage
+The test suite (1000+ cases) runs in CI on every push and PR, with a coverage
 floor CI enforces (`make coverage` runs the same gate locally) — see
 `.github/workflows/ci.yml`.
 
@@ -302,6 +397,9 @@ a separate product; a version segment would be ceremony without an audience. If 
 genuinely breaking change ever becomes necessary, it arrives as `/api/v2`
 alongside the existing paths, and `/api` keeps working for at least one minor
 release after it is announced in the CHANGELOG.
+
+Every call needs a signed-in session (since 2.0.0): post `username` and
+`password` to `/login` and send the returned cookie.
 
 `GET /openapi.json` and `/docs` describe the current surface.
 

@@ -7,6 +7,7 @@ import json
 import anthropic
 
 from app.core.ai_validate import downgrade_confidence
+from .openai_compat import reply_text
 from .providers import _openai_chat, _ollama_chat
 # `validate_text` reached via `ai.validate_text` (late binding) so tests
 # monkeypatching it at the package level propagate here.
@@ -102,11 +103,11 @@ def _openai_explain(failure: dict, playbook: str, cfg: dict) -> dict:
          {"role": "user", "content": _format_user_prompt(failure, playbook)}],
         cfg,
     )
-    msg = data["choices"][0]["message"]["content"]
+    msg = reply_text(data)
     usage = data.get("usage", {})
     return {
         "provider": "openai", "model": data.get("model", cfg["model"]),
-        "explanation": msg.strip(),
+        "explanation": msg,
         "input_tokens": usage.get("prompt_tokens", 0),
         "output_tokens": usage.get("completion_tokens", 0),
     }
@@ -118,7 +119,7 @@ def _openai_critique(failure: dict, explanation: str, cfg: dict) -> dict:
          {"role": "user", "content": _format_critique_prompt(failure, explanation)}],
         cfg, json_mode=True, max_tokens=400,
     )
-    return _parse_critique(data["choices"][0]["message"]["content"])
+    return _parse_critique(reply_text(data))
 
 
 def _ollama_explain(failure: dict, playbook: str, cfg: dict) -> dict:
@@ -194,7 +195,7 @@ async def explain_failure(failure: dict, *, playbook: str = "", validate: bool =
 
     if not (result.get("explanation") or "").strip():
         result["explanation"] = ("The model returned an empty explanation. Try again, or set a "
-                                  "stronger provider (Anthropic / OpenAI) in Settings → AI helper.")
+                                  "stronger provider (Anthropic / OpenAI) in Settings → AI assistant.")
 
     validation = ai.validate_text(result.get("explanation", ""))
 

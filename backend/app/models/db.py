@@ -26,14 +26,9 @@ class Project(Base):
 
 
 class User(Base):
-    """A named account with a role.
+    """A named account with a role (see core/users and core/authz).
 
-    Nothing enforces roles yet — this is the schema half of multi-user. Auth still
-    falls back to the single shared password when the table is empty, so existing
-    installs keep working.
-
-    `password_hash` carries its own KDF parameters (see core/users.py); it is never
-    exposed by the API.
+    `password_hash` carries its own KDF parameters; it is never exposed by the API.
     """
     __tablename__ = "users"
 
@@ -42,6 +37,8 @@ class User(Base):
     password_hash: Mapped[str] = mapped_column(Text)
     role: Mapped[str] = mapped_column(String(16), default="viewer")  # admin | operator | viewer
     disabled: Mapped[bool] = mapped_column(Boolean, default=False)
+    # Part of every session cookie; bumping it signs the account out everywhere.
+    session_version: Mapped[int] = mapped_column(Integer, default=0, server_default="0")
     created_at: Mapped[datetime] = mapped_column(DateTime, default=datetime.utcnow)
     updated_at: Mapped[datetime] = mapped_column(DateTime, default=datetime.utcnow)
     last_login_at: Mapped[datetime | None] = mapped_column(DateTime, nullable=True)

@@ -70,7 +70,9 @@ _rule(_ANY, r"^/api/ai/", "read")
 
 # --- project content ---------------------------------------------------------
 _rule("GET", rf"^/api/projects/{_ID}/(file|tree|detected|tags|inventory|galaxy|git|settings|templates|environments)", "read")
-_rule("POST", rf"^/api/projects/{_ID}/(lint|playbook/preview)$", "read")
+_rule("POST", rf"^/api/projects/{_ID}/playbook/preview$", "read")
+# ansible-lint imports the project's own plugins, so linting executes project code.
+_rule(_ANY, rf"^/api/projects/{_ID}/lint$", "run")
 _rule(_ANY, rf"^/api/projects/{_ID}/", "write")
 _rule("GET", r"^/api/projects$", "read")
 _rule(_ANY, r"^/api/projects", "write")

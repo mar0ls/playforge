@@ -29,6 +29,11 @@ from app.core.detect import detect as detect_project
 router = APIRouter(prefix="/api/ai", tags=["ai"])
 
 
+def _failed(what: str, exc: Exception) -> HTTPException:
+    status, message = ai.describe_error(exc)
+    return HTTPException(status, f"{what}: {message}")
+
+
 # ---- Status ----------------------------------------------------------------
 
 @router.get("/status")
@@ -142,9 +147,10 @@ async def probe(payload: ProbeIn):
                 raise ValueError("no Anthropic key (enter one or save it first)")
             return ai.probe_anthropic(api_key, timeout=payload.timeout)
         if payload.provider == "openai":
-            if not api_key:
+            custom = ai.normalize_base_url(base_url or "") != ai.OPENAI_DEFAULT_BASE_URL
+            if not api_key and not custom:
                 raise ValueError("no OpenAI key (enter one or save it first)")
-            return ai.probe_openai(api_key, base_url or "https://api.openai.com/v1",
+            return ai.probe_openai(api_key or "", base_url or ai.OPENAI_DEFAULT_BASE_URL,
                                     timeout=payload.timeout)
         if payload.provider == "ollama":
             if not url:
@@ -157,7 +163,7 @@ async def probe(payload: ProbeIn):
     except ValueError as e:
         raise HTTPException(400, str(e))
     except Exception as e:
-        raise HTTPException(502, f"probe failed: {e}")
+        raise _failed("Could not list models", e)
     return {"models": models}
 
 
@@ -178,13 +184,13 @@ class GeneratePlaybookIn(BaseModel):
 async def generate_playbook(payload: GeneratePlaybookIn):
     """Natural-language → playbook spec + YAML, validated for hallucinated modules."""
     if not await ai.ai_enabled():
-        raise HTTPException(503, "AI helper not configured. Go to Settings → AI helper to set it up.")
+        raise HTTPException(503, "The AI assistant is not configured. Set up a provider in Settings.")
     try:
         return await ai.generate_playbook(payload.description, hosts=payload.hosts)
     except ai.BuilderError as e:
         raise HTTPException(422, f"AI produced an invalid playbook: {e}")
     except Exception as e:
-        raise HTTPException(500, f"generation failed: {e}")
+        raise _failed("Generation failed", e)
 
 
 class ChatIn(BaseModel):
@@ -216,7 +222,7 @@ def _project_context(project_id: str | None) -> str:
 async def chat(payload: ChatIn):
     """Conversational AI assistant (multi-turn). The client sends the running history."""
     if not await ai.ai_enabled():
-        raise HTTPException(503, "AI helper not configured. Go to Settings → AI helper to set it up.")
+        raise HTTPException(503, "The AI assistant is not configured. Set up a provider in Settings.")
     project_root = None
     if payload.project_id:
         try:
@@ -229,7 +235,7 @@ async def chat(payload: ChatIn):
                              project_root=project_root,
                              project_id=payload.project_id)
     except Exception as e:
-        raise HTTPException(500, f"chat failed: {e}")
+        raise _failed("Chat failed", e)
 
 
 @router.post("/chat/stream")
@@ -240,7 +246,7 @@ async def chat_stream(payload: ChatIn):
     `{"type":"error","message":...}` line. The client should fall back to /chat
     if this returns non-200."""
     if not await ai.ai_enabled():
-        raise HTTPException(503, "AI helper not configured. Go to Settings → AI helper to set it up.")
+        raise HTTPException(503, "The AI assistant is not configured. Set up a provider in Settings.")
     project_root = None
     if payload.project_id:
         try:
@@ -256,7 +262,7 @@ async def chat_stream(payload: ChatIn):
                                                project_id=payload.project_id):
                 yield json.dumps(event, default=str) + "\n"
         except Exception as e:
-            yield json.dumps({"type": "error", "message": str(e)}) + "\n"
+            yield json.dumps({"type": "error", "message": ai.describe_error(e)[1]}) + "\n"
 
     return StreamingResponse(_ndjson(), media_type="application/x-ndjson")
 
@@ -310,7 +316,7 @@ async def agent(payload: AgentIn, request: Request = None):  # type: ignore[assi
     """Run the tool-using agent against a project. Read-only tools always work;
     mutating/destructive tools require the matching opt-in flag."""
     if not await ai.ai_enabled():
-        raise HTTPException(503, "AI helper not configured. Go to Settings → AI helper to set it up.")
+        raise HTTPException(503, "The AI assistant is not configured. Set up a provider in Settings.")
     try:
         storage.paths_for(payload.project_id)
     except storage.StorageError as e:
@@ -334,7 +340,7 @@ async def agent(payload: AgentIn, request: Request = None):  # type: ignore[assi
         result = await ai.run_project_agent(payload.goal, tools, allowed_levels=levels,
                                             max_steps=max(1, min(payload.max_steps, 15)))
     except Exception as e:
-        raise HTTPException(500, f"agent failed: {e}")
+        raise _failed("Agent failed", e)
 
     await _audit_agent_steps(payload.project_id, result, request)
     return result
@@ -368,11 +374,11 @@ class NarratePlanIn(BaseModel):
 async def narrate_plan(payload: NarratePlanIn):
     """Plain-language narration of a check-mode preview ('what this run will do')."""
     if not await ai.ai_enabled():
-        raise HTTPException(503, "AI helper not configured. Go to Settings → AI helper to set it up.")
+        raise HTTPException(503, "The AI assistant is not configured. Set up a provider in Settings.")
     try:
         return await ai.narrate_plan(payload.changes, playbook=payload.playbook)
     except Exception as e:
-        raise HTTPException(500, f"narration failed: {e}")
+        raise _failed("Narration failed", e)
 
 
 class SuggestFixIn(BaseModel):
@@ -385,7 +391,7 @@ class SuggestFixIn(BaseModel):
 async def suggest_fix(payload: SuggestFixIn):
     """AI remediation: given a failed task, propose a concrete fix (reviewable patch)."""
     if not await ai.ai_enabled():
-        raise HTTPException(503, "AI helper not configured. Go to Settings → AI helper to set it up.")
+        raise HTTPException(503, "The AI assistant is not configured. Set up a provider in Settings.")
     content = ""
     if payload.playbook:
         try:
@@ -395,15 +401,15 @@ async def suggest_fix(payload: SuggestFixIn):
     try:
         return await ai.suggest_fix(payload.failure, playbook_path=payload.playbook, playbook_content=content)
     except Exception as e:
-        raise HTTPException(500, f"suggest-fix failed: {e}")
+        raise _failed("Fix suggestion failed", e)
 
 
 @router.post("/explain-failure")
 async def explain(payload: ExplainIn):
     if not await ai.ai_enabled():
-        raise HTTPException(503, "AI helper not configured. Go to Settings → AI helper to set it up.")
+        raise HTTPException(503, "The AI assistant is not configured. Set up a provider in Settings.")
     try:
         return await ai.explain_failure(payload.failure, playbook=payload.playbook,
                                          validate=payload.validate_response)
     except Exception as e:
-        raise HTTPException(500, f"AI request failed: {e}")
+        raise _failed("Explanation failed", e)

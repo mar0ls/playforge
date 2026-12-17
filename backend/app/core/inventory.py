@@ -26,7 +26,7 @@ def _reject_executable(source: Path, inventory_rel: str) -> None:
     or a directory holding one. Static INI/YAML inventories are never executable."""
     candidates = [source]
     if source.is_dir():
-        candidates += [p for p in source.iterdir() if p.is_file()]
+        candidates += list(source.rglob("*"))
     for p in candidates:
         if p.is_file() and os.access(p, os.X_OK):
             raise ValueError(
@@ -47,6 +47,11 @@ def parse(project_root: Path, inventory_rel: str) -> dict:
     if not source.exists():
         raise FileNotFoundError(f"inventory not found: {inventory_rel}")
     _reject_executable(source, inventory_rel)
+    # Ansible follows links inside an inventory directory, and its errors and
+    # host names would echo whatever they point at.
+    root = project_root.resolve()
+    if source.is_dir() and any(not p.resolve().is_relative_to(root) for p in source.rglob("*")):
+        raise ValueError(f"inventory links outside the project: {inventory_rel}")
 
     loader = DataLoader()
     manager = InventoryManager(loader=loader, sources=[str(source)])

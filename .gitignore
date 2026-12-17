@@ -25,11 +25,6 @@ examples/*.zip
 # local example playbooks used for live testing (not part of the app)
 playbooks/
 
-# heavy design sources — only the optimized derivatives are committed
-# (assets/hero.jpg, static/img/favicon.png, static/img/mark.png)
-assets/logo1.png
-assets/background_p.png
-
 # docs/threat-model: generated, not checked in -- see its README
 docs/threat-model/.venv/
 docs/threat-model/__pycache__/

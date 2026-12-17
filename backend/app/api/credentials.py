@@ -6,6 +6,7 @@ referenced by file path at run time.
 """
 from __future__ import annotations
 
+import json
 from datetime import datetime
 
 from fastapi import APIRouter, HTTPException
@@ -146,7 +147,7 @@ async def test_credential(cred_id: int, payload: CredTestIn):
         if c.kind == "ssh_key":
             probe_path.write_text(
                 "---\n"
-                f"- hosts: {payload.host_pattern}\n"
+                f"- hosts: {json.dumps(payload.host_pattern)}\n"
                 "  gather_facts: false\n"
                 "  tasks:\n"
                 "    - name: probe ssh\n"
@@ -157,7 +158,7 @@ async def test_credential(cred_id: int, payload: CredTestIn):
         elif c.kind == "ssh_password":
             probe_path.write_text(
                 "---\n"
-                f"- hosts: {payload.host_pattern}\n"
+                f"- hosts: {json.dumps(payload.host_pattern)}\n"
                 "  gather_facts: false\n"
                 "  tasks:\n"
                 "    - name: probe ssh\n"
@@ -169,7 +170,7 @@ async def test_credential(cred_id: int, payload: CredTestIn):
         elif c.kind == "become_password":
             probe_path.write_text(
                 "---\n"
-                f"- hosts: {payload.host_pattern}\n"
+                f"- hosts: {json.dumps(payload.host_pattern)}\n"
                 "  gather_facts: false\n"
                 "  become: true\n"
                 "  tasks:\n"

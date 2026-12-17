@@ -21,9 +21,8 @@ from app.core import users as users_core
 
 
 @pytest.fixture
-def client(clean_users, monkeypatch):
-    """A client on an app with no accounts and no shared password (open mode)."""
-    monkeypatch.delenv("ANSIBLE_GUI_PASSWORD", raising=False)
+def client(clean_users):
+    """A client on an app with no accounts yet."""
     from app.main import app
     with TestClient(app) as c:
         yield c
@@ -36,11 +35,7 @@ def _login(client, username, password):
     return r
 
 
-# --- open mode (no accounts, no password) ------------------------------------
-
-def test_open_instance_needs_no_session(client):
-    assert client.get("/api/projects").status_code == 200
-
+# --- public paths ------------------------------------------------------------
 
 def test_health_is_public(client):
     r = client.get("/health")
@@ -48,66 +43,28 @@ def test_health_is_public(client):
     assert r.json()["status"] == "ok"
 
 
-# --- single-password mode ----------------------------------------------------
-
-def test_shared_password_blocks_api_without_a_cookie(clean_users, monkeypatch):
-    monkeypatch.setenv("ANSIBLE_GUI_PASSWORD", "letmein")
-    from app.main import app
-    with TestClient(app) as c:
-        assert c.get("/api/projects").status_code == 401
-
-
-def test_shared_password_redirects_pages_to_login(clean_users, monkeypatch):
-    monkeypatch.setenv("ANSIBLE_GUI_PASSWORD", "letmein")
-    from app.main import app
-    with TestClient(app) as c:
-        r = c.get("/projects", follow_redirects=False)
-        assert r.status_code == 303
-        assert r.headers["location"] == "/login"
-
-
-def test_shared_password_grants_full_access(clean_users, monkeypatch):
-    monkeypatch.setenv("ANSIBLE_GUI_PASSWORD", "letmein")
-    from app.main import app
-    with TestClient(app) as c:
-        r = c.post("/login", data={"password": "letmein"}, follow_redirects=False)
-        assert r.status_code == 303
-        # No account exists to carry a role, so this session is unrestricted.
-        assert c.get("/api/credentials").status_code == 200
-        assert c.get("/api/users").status_code == 200
-
-
-def test_wrong_shared_password_is_401(clean_users, monkeypatch):
-    monkeypatch.setenv("ANSIBLE_GUI_PASSWORD", "letmein")
-    from app.main import app
-    with TestClient(app) as c:
-        assert c.post("/login", data={"password": "nope"}).status_code == 401
-
-
-# --- multi-user mode ---------------------------------------------------------
+# --- accounts ----------------------------------------------------------------
 
 @pytest.fixture
 async def accounts(clean_users):
-    await users_core.create("boss", "admin-pw", users_core.ADMIN)
-    await users_core.create("ops", "ops-pw", users_core.OPERATOR)
-    await users_core.create("watcher", "view-pw", users_core.VIEWER)
+    await users_core.create("boss", "Admin-pw1-longer-pw", users_core.ADMIN)
+    await users_core.create("ops", "Ops-pw1-longer-pw", users_core.OPERATOR)
+    await users_core.create("watcher", "View-pw1-longer-pw", users_core.VIEWER)
 
 
 @pytest.fixture
-def app_client(accounts, monkeypatch):
-    monkeypatch.delenv("ANSIBLE_GUI_PASSWORD", raising=False)
+def app_client(accounts):
     from app.main import app
     with TestClient(app) as c:
         yield c
 
 
-def test_accounts_switch_the_app_out_of_open_mode(app_client):
-    """Creating the first account closes the door without a restart."""
+def test_the_api_needs_a_session(app_client):
     assert app_client.get("/api/projects").status_code == 401
 
 
 def test_login_with_an_account(app_client):
-    _login(app_client, "boss", "admin-pw")
+    _login(app_client, "boss", "Admin-pw1-longer-pw")
     assert app_client.get("/api/projects").status_code == 200
 
 
@@ -134,12 +91,12 @@ def test_unknown_username_gives_the_same_answer_as_a_wrong_password(app_client):
 
 
 @pytest.mark.parametrize("who,pw,path,expected", [
-    ("boss", "admin-pw", "/api/users", 200),
-    ("ops", "ops-pw", "/api/users", 403),
-    ("watcher", "view-pw", "/api/users", 403),
-    ("boss", "admin-pw", "/api/projects", 200),
-    ("ops", "ops-pw", "/api/projects", 200),
-    ("watcher", "view-pw", "/api/projects", 200),
+    ("boss", "Admin-pw1-longer-pw", "/api/users", 200),
+    ("ops", "Ops-pw1-longer-pw", "/api/users", 403),
+    ("watcher", "View-pw1-longer-pw", "/api/users", 403),
+    ("boss", "Admin-pw1-longer-pw", "/api/projects", 200),
+    ("ops", "Ops-pw1-longer-pw", "/api/projects", 200),
+    ("watcher", "View-pw1-longer-pw", "/api/projects", 200),
 ])
 def test_role_decides_what_a_session_may_read(app_client, who, pw, path, expected):
     _login(app_client, who, pw)
@@ -147,9 +104,9 @@ def test_role_decides_what_a_session_may_read(app_client, who, pw, path, expecte
 
 
 @pytest.mark.parametrize("who,pw,expected", [
-    ("boss", "admin-pw", 200),
-    ("ops", "ops-pw", 403),
-    ("watcher", "view-pw", 403),
+    ("boss", "Admin-pw1-longer-pw", 200),
+    ("ops", "Ops-pw1-longer-pw", 403),
+    ("watcher", "View-pw1-longer-pw", 403),
 ])
 def test_only_admins_may_write_credentials(app_client, who, pw, expected):
     _login(app_client, who, pw)
@@ -159,7 +116,7 @@ def test_only_admins_may_write_credentials(app_client, who, pw, expected):
 
 
 def test_a_denied_request_says_which_role_was_refused(app_client):
-    _login(app_client, "watcher", "view-pw")
+    _login(app_client, "watcher", "View-pw1-longer-pw")
     r = app_client.get("/api/users")
     assert r.status_code == 403
     assert "viewer" in r.json()["detail"]
@@ -168,7 +125,7 @@ def test_a_denied_request_says_which_role_was_refused(app_client):
 def test_pages_are_not_capability_checked_only_the_api_is(app_client):
     """A viewer opening /users gets the page; the data behind it is what's denied.
     Keeps the UI from having to special-case every nav item."""
-    _login(app_client, "watcher", "view-pw")
+    _login(app_client, "watcher", "View-pw1-longer-pw")
     assert app_client.get("/users").status_code == 200
     assert app_client.get("/api/users").status_code == 403
 
@@ -177,7 +134,7 @@ def test_pages_are_not_capability_checked_only_the_api_is(app_client):
 
 async def test_disabling_an_account_ends_its_session(app_client):
     """The user is re-read per request, so this must not wait for token expiry."""
-    _login(app_client, "ops", "ops-pw")
+    _login(app_client, "ops", "Ops-pw1-longer-pw")
     assert app_client.get("/api/projects").status_code == 200
 
     ops = [u for u in await users_core.list_users() if u.username == "ops"][0]
@@ -187,7 +144,7 @@ async def test_disabling_an_account_ends_its_session(app_client):
 
 
 async def test_changing_a_role_takes_effect_on_the_next_request(app_client):
-    _login(app_client, "watcher", "view-pw")
+    _login(app_client, "watcher", "View-pw1-longer-pw")
     assert app_client.get("/api/users").status_code == 403
 
     watcher = [u for u in await users_core.list_users() if u.username == "watcher"][0]
@@ -197,7 +154,7 @@ async def test_changing_a_role_takes_effect_on_the_next_request(app_client):
 
 
 async def test_deleting_an_account_ends_its_session(app_client):
-    _login(app_client, "ops", "ops-pw")
+    _login(app_client, "ops", "Ops-pw1-longer-pw")
     ops = [u for u in await users_core.list_users() if u.username == "ops"][0]
 
     await users_core.delete(ops.id)
@@ -208,7 +165,7 @@ async def test_deleting_an_account_ends_its_session(app_client):
 # --- cookies -----------------------------------------------------------------
 
 def test_session_cookie_is_httponly_and_samesite(app_client):
-    r = app_client.post("/login", data={"username": "boss", "password": "admin-pw"},
+    r = app_client.post("/login", data={"username": "boss", "password": "Admin-pw1-longer-pw"},
                         follow_redirects=False)
     cookie = r.headers["set-cookie"]
     assert "HttpOnly" in cookie
@@ -216,7 +173,7 @@ def test_session_cookie_is_httponly_and_samesite(app_client):
 
 
 def test_a_tampered_cookie_is_rejected(app_client):
-    _login(app_client, "boss", "admin-pw")
+    _login(app_client, "boss", "Admin-pw1-longer-pw")
     from app.core.auth import SESSION_COOKIE
     app_client.cookies.set(SESSION_COOKIE, "9999999999.1.forgedsignature")
 
@@ -226,19 +183,20 @@ def test_a_tampered_cookie_is_rejected(app_client):
 def test_a_cookie_claiming_another_user_id_is_rejected(app_client):
     """The id is inside the signed payload, so it can't be edited."""
     from app.core.auth import SESSION_COOKIE
-    r = app_client.post("/login", data={"username": "watcher", "password": "view-pw"},
+    r = app_client.post("/login", data={"username": "watcher", "password": "View-pw1-longer-pw"},
                         follow_redirects=False)
     token = r.cookies[SESSION_COOKIE] if SESSION_COOKIE in r.cookies else None
     if token is None:  # cookie already stored on the client
         token = app_client.cookies[SESSION_COOKIE]
-    exp, uid, sig = token.split(".")
-    app_client.cookies.set(SESSION_COOKIE, f"{exp}.{int(uid) - 1}.{sig}")
+    exp, uid, version, sig = token.split(".")
+    app_client.cookies.clear()
+    app_client.cookies.set(SESSION_COOKIE, f"{exp}.{int(uid) - 1}.{version}.{sig}")
 
     assert app_client.get("/api/projects").status_code == 401
 
 
 def test_logout_clears_the_session(app_client):
-    _login(app_client, "boss", "admin-pw")
+    _login(app_client, "boss", "Admin-pw1-longer-pw")
     app_client.post("/logout", follow_redirects=False)
     assert app_client.get("/api/projects").status_code == 401
 

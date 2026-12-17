@@ -10,6 +10,11 @@ from typing import Callable, Iterator, TypeVar
 import anthropic
 import httpx
 
+from .openai_compat import (
+    OPENAI_DEFAULT_BASE_URL, ProviderError, adapt_request, auth_headers,
+    empty_reply_error, hide_thinking, normalize_base_url, reply_text, server_message, strip_reasoning,
+)
+
 logger = logging.getLogger(__name__)
 
 T = TypeVar("T")
@@ -120,13 +125,16 @@ async def resolve_provider() -> tuple[str | None, dict]:
             "model": await ai.setting("ai.anthropic_model"),
             "timeout": timeout,
         }
-    if chosen == "openai" or (chosen == "auto" and open_key):
-        if not open_key:
+    base_url = normalize_base_url(await ai.setting("ai.openai_base_url"))
+    # Self-hosted servers usually run without a key; api.openai.com never does.
+    openai_ready = bool(open_key) or base_url != OPENAI_DEFAULT_BASE_URL
+    if chosen == "openai" or (chosen == "auto" and openai_ready):
+        if not openai_ready:
             return None, {}
         return "openai", {
             "api_key": open_key,
             "model": await ai.setting("ai.openai_model"),
-            "base_url": (await ai.setting("ai.openai_base_url")).rstrip("/"),
+            "base_url": base_url,
             "timeout": timeout,
         }
     if chosen == "ollama" or (chosen == "auto" and ollama_url):
@@ -148,6 +156,35 @@ async def ai_enabled() -> bool:
 
 # ---- Per-provider HTTP -----------------------------------------------------
 
+_MAX_ADAPTATIONS = 4   # one per thing adapt_request knows how to change
+
+
+def _adapted(exc: httpx.HTTPStatusError, body: dict) -> dict | None:
+    if exc.response.status_code != 400:
+        return None
+    return adapt_request(body, server_message(exc.response))
+
+
+def _openai_post(body: dict, cfg: dict) -> dict:
+    """One chat completion, reshaping the request if the server rejects it."""
+    def _call() -> dict:
+        with httpx.Client(timeout=cfg["timeout"]) as c:
+            r = c.post(f"{cfg['base_url']}/chat/completions",
+                       headers=auth_headers(cfg["api_key"]), json=body)
+            r.raise_for_status()
+            return r.json()
+
+    for _ in range(_MAX_ADAPTATIONS):
+        try:
+            return _with_retries(_call, what="openai chat")
+        except httpx.HTTPStatusError as e:
+            adapted = _adapted(e, body)
+            if adapted is None:
+                raise
+            body = adapted
+    return _with_retries(_call, what="openai chat")
+
+
 def _openai_chat(messages: list, cfg: dict, *, json_mode: bool = False, max_tokens: int = 512) -> dict:
     body: dict = {
         "model": cfg["model"], "messages": messages,
@@ -156,14 +193,13 @@ def _openai_chat(messages: list, cfg: dict, *, json_mode: bool = False, max_toke
     if json_mode:
         body["response_format"] = {"type": "json_object"}
 
-    def _call() -> dict:
-        with httpx.Client(timeout=cfg["timeout"]) as c:
-            r = c.post(f"{cfg['base_url']}/chat/completions",
-                       headers={"Authorization": f"Bearer {cfg['api_key']}"}, json=body)
-            r.raise_for_status()
-            return r.json()
-
-    return _with_retries(_call, what="openai chat")
+    data = _openai_post(body, cfg)
+    choice = (data.get("choices") or [{}])[0]
+    if choice.get("finish_reason") == "length":
+        # Cut off, typically because a reasoning model spent the budget thinking.
+        # Half an answer is no answer, so ask again with the whole window.
+        data = _openai_post({k: v for k, v in body.items() if k != "max_tokens"}, cfg)
+    return data
 
 
 def _ollama_chat(cfg: dict, messages: list, *, fmt: str | None = None,
@@ -184,7 +220,12 @@ def _ollama_chat(cfg: dict, messages: list, *, fmt: str | None = None,
             r.raise_for_status()
             return r.json()
 
-    return _with_retries(_call, what="ollama chat")
+    data = _with_retries(_call, what="ollama chat")
+    if data.get("done_reason") == "length":
+        # Ollama counts the model's thinking against num_predict.
+        payload["options"]["num_predict"] = num_predict * 4
+        data = _with_retries(_call, what="ollama chat")
+    return data
 
 
 # ---- Streaming (token-by-token) --------------------------------------------
@@ -217,10 +258,14 @@ def _ollama_chat_stream(cfg: dict, messages: list, *, num_predict: int = 1200) -
 def _openai_chat_stream(cfg: dict, messages: list, *, max_tokens: int = 1200) -> Iterator[str]:
     body = {"model": cfg["model"], "messages": messages, "max_tokens": max_tokens,
             "temperature": 0.3, "stream": True}
+    state: dict = {"finish_reason": None, "produced": False}
+
     def _open() -> Iterator[str]:
         with httpx.Client(timeout=cfg["timeout"]) as c:
             with c.stream("POST", f"{cfg['base_url']}/chat/completions",
-                          headers={"Authorization": f"Bearer {cfg['api_key']}"}, json=body) as r:
+                          headers=auth_headers(cfg["api_key"]), json=body) as r:
+                if r.is_error:
+                    r.read()  # keep the server's explanation for the caller
                 r.raise_for_status()
                 for line in r.iter_lines():
                     if not line or not line.startswith("data:"):
@@ -228,11 +273,32 @@ def _openai_chat_stream(cfg: dict, messages: list, *, max_tokens: int = 1200) ->
                     data = line[len("data:"):].strip()
                     if data == "[DONE]":
                         break
-                    delta = (json.loads(data)["choices"][0].get("delta") or {}).get("content")
-                    if delta:
-                        yield delta
+                    obj = json.loads(data)
+                    if obj.get("error"):
+                        raise ProviderError(f"The model server failed mid-reply: {obj['error']}")
+                    # Usage and keep-alive chunks carry an empty `choices` list.
+                    for choice in (obj.get("choices") or [])[:1]:
+                        state["finish_reason"] = choice.get("finish_reason") or state["finish_reason"]
+                        delta = (choice.get("delta") or {}).get("content")
+                        if delta:
+                            state["produced"] = True
+                            yield delta
 
-    yield from _stream_with_retries(_open, what="openai stream")
+    for attempt in range(_MAX_ADAPTATIONS + 1):
+        try:
+            yield from _stream_with_retries(_open, what="openai stream")
+            break
+        except httpx.HTTPStatusError as e:
+            adapted = _adapted(e, body)
+            if adapted is None or attempt == _MAX_ADAPTATIONS:
+                raise
+            body = adapted
+
+    if not state["produced"] and state["finish_reason"] == "length" and "max_tokens" in body:
+        body = {k: v for k, v in body.items() if k != "max_tokens"}
+        yield from _stream_with_retries(_open, what="openai stream")
+    if not state["produced"]:
+        raise empty_reply_error(state["finish_reason"])
 
 
 def _anthropic_chat_stream(cfg: dict, system: str, messages: list, *, max_tokens: int = 1200) -> Iterator[str]:
@@ -245,16 +311,16 @@ def _anthropic_chat_stream(cfg: dict, system: str, messages: list, *, max_tokens
 
 
 def _provider_chat_stream(provider: str, system: str, messages: list[dict], cfg: dict,
-                          *, max_tokens: int = 1200) -> Iterator[str]:
+                          *, max_tokens: int = 4096) -> Iterator[str]:
     """Yield reply text deltas from the active provider as they arrive."""
     if provider == "anthropic":
         yield from _anthropic_chat_stream(cfg, system, messages, max_tokens=max_tokens)
     elif provider == "openai":
-        yield from _openai_chat_stream(cfg, [{"role": "system", "content": system}, *messages],
-                                       max_tokens=max_tokens)
+        yield from hide_thinking(_openai_chat_stream(
+            cfg, [{"role": "system", "content": system}, *messages], max_tokens=max_tokens))
     elif provider == "ollama":
-        yield from _ollama_chat_stream(cfg, [{"role": "system", "content": system}, *messages],
-                                       num_predict=max_tokens)
+        yield from hide_thinking(_ollama_chat_stream(
+            cfg, [{"role": "system", "content": system}, *messages], num_predict=max_tokens))
     else:
         raise RuntimeError(f"unknown provider: {provider}")
 
@@ -271,11 +337,11 @@ def _provider_chat(provider: str, system: str, messages: list[dict], cfg: dict,
         return next((b.text for b in resp.content if b.type == "text"), "")
     if provider == "openai":
         data = _openai_chat([{"role": "system", "content": system}, *messages], cfg, max_tokens=max_tokens)
-        return data["choices"][0]["message"]["content"]
+        return reply_text(data)
     if provider == "ollama":
         data = _ollama_chat(cfg, [{"role": "system", "content": system}, *messages],
                             temperature=0.3, num_predict=max_tokens)
-        return (data.get("message") or {}).get("content", "")
+        return strip_reasoning((data.get("message") or {}).get("content", ""))
     raise RuntimeError(f"unknown provider: {provider}")
 
 
@@ -289,11 +355,11 @@ def _provider_text(provider: str, system: str, user: str, cfg: dict, *, max_toke
     if provider == "openai":
         data = _openai_chat([{"role": "system", "content": system},
                              {"role": "user", "content": user}], cfg, max_tokens=max_tokens)
-        return data["choices"][0]["message"]["content"]
+        return reply_text(data)
     if provider == "ollama":
         data = _ollama_chat(cfg, [{"role": "system", "content": system}, {"role": "user", "content": user}],
                             temperature=0.3, num_predict=max_tokens)
-        return (data.get("message") or {}).get("content", "")
+        return strip_reasoning((data.get("message") or {}).get("content", ""))
     raise RuntimeError(f"unknown provider: {provider}")
 
 
@@ -309,7 +375,7 @@ def _provider_json(provider: str, system: str, user: str, cfg: dict, *, max_toke
     if provider == "openai":
         data = _openai_chat([{"role": "system", "content": system},
                              {"role": "user", "content": user}], cfg, json_mode=True, max_tokens=max_tokens)
-        return _parse_spec(data["choices"][0]["message"]["content"])
+        return _parse_spec(reply_text(data))
     if provider == "ollama":
         data = _ollama_chat(cfg, [{"role": "system", "content": system}, {"role": "user", "content": user}],
                             fmt="json", temperature=0.2, num_predict=max_tokens)
@@ -327,9 +393,9 @@ def probe_anthropic(api_key: str, *, timeout: float = 30.0) -> list[dict]:
 
 
 def probe_openai(api_key: str, base_url: str, *, timeout: float = 30.0) -> list[dict]:
-    base = base_url.rstrip("/")
+    base = normalize_base_url(base_url)
     with httpx.Client(timeout=timeout) as c:
-        r = c.get(f"{base}/models", headers={"Authorization": f"Bearer {api_key}"})
+        r = c.get(f"{base}/models", headers=auth_headers(api_key))
         r.raise_for_status()
         data = r.json()
     models = data.get("data") or []

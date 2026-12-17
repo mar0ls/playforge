@@ -133,3 +133,13 @@ def test_module_regex_ignores_filesystem_paths(monkeypatch):
     # `/etc/yum.repos.d/` must not be mistaken for a module reference.
     out = validate_text("Edit /etc/yum.repos.d/epel.repo then run ansible.builtin.copy")
     assert out["unknown_modules"] == []
+
+
+def test_a_made_up_module_in_an_installed_collection_is_invalid(monkeypatch):
+    from app.core import ai_validate
+
+    monkeypatch.setattr(ai_validate, "known_modules",
+                        lambda: frozenset({"community.general.ufw"}))
+    out = ai_validate.validate_text("community.general.deb: and community.docker.docker_container:")
+    assert out["invalid_modules"] == ["community.general.deb"]
+    assert out["uninstalled_modules"] == ["community.docker.docker_container"]

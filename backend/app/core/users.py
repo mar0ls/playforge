@@ -152,18 +152,13 @@ class UserError(Exception):
 
 
 async def count() -> int:
-    """How many accounts exist. Zero means the app is still in single-password
-    (or no-auth) mode — the switch that keeps existing installs working."""
+    """How many accounts exist. Zero means first-run setup is still pending."""
     from sqlalchemy import func, select
 
     from app.models.db import SessionLocal, User
 
     async with SessionLocal() as s:
         return int((await s.execute(select(func.count()).select_from(User))).scalar() or 0)
-
-
-async def multi_user_enabled() -> bool:
-    return await count() > 0
 
 
 async def get(user_id: int):
@@ -173,6 +168,45 @@ async def get(user_id: int):
 
     async with SessionLocal() as s:
         return await s.get(User, user_id)
+
+
+MIN_PASSWORD_LENGTH = 12
+PASSWORD_RULE = (f"at least {MIN_PASSWORD_LENGTH} characters with a lowercase letter, "
+                 "an uppercase letter, a digit and a special character")
+
+
+def check_password_policy(password: str) -> None:
+    """Applied when a password is set; existing ones keep working."""
+    if (len(password) < MIN_PASSWORD_LENGTH
+            or not any(c.islower() for c in password)
+            or not any(c.isupper() for c in password)
+            or not any(c.isdigit() for c in password)
+            or not any(not c.isalnum() and not c.isspace() for c in password)):
+        raise UserError(f"password needs {PASSWORD_RULE}")
+
+
+async def from_token(token: str | None):
+    """The account a session cookie belongs to, or None if it no longer counts."""
+    from app.core import auth
+
+    session = auth.read_token(token)
+    if session is None:
+        return None
+    user = await get(session.user_id)
+    if user is None or user.disabled or user.session_version != session.version:
+        return None
+    return user
+
+
+async def end_sessions(user_id: int) -> None:
+    """Revoke every cookie issued to this account."""
+    from app.models.db import SessionLocal, User
+
+    async with SessionLocal() as s:
+        user = await s.get(User, user_id)
+        if user is not None:
+            user.session_version += 1
+            await s.commit()
 
 
 async def create(username: str, password: str, role: str = VIEWER):
@@ -186,6 +220,7 @@ async def create(username: str, password: str, role: str = VIEWER):
         raise UserError("username must be 2-32 chars: lowercase letters, digits, dot, dash, underscore")
     if not password:
         raise UserError("password is required")
+    check_password_policy(password)
     if not valid_role(role):
         raise UserError(f"role must be one of: {', '.join(ROLES)}")
 
@@ -241,11 +276,13 @@ async def set_password(user_id: int, password: str) -> None:
 
     if not password:
         raise UserError("password is required")
+    check_password_policy(password)
     async with SessionLocal() as s:
         user = await s.get(User, user_id)
         if user is None:
             raise UserError("user not found")
         user.password_hash = hash_password(password)
+        user.session_version += 1
         user.updated_at = datetime.utcnow()
         await s.commit()
 
@@ -293,6 +330,8 @@ async def set_disabled(user_id: int, disabled: bool) -> None:
                 .where(User.role == ADMIN, User.disabled.is_(False)))).scalar() or 0)
             if admins <= 1:
                 raise UserError("cannot disable the last admin")
+        if disabled:
+            user.session_version += 1     # enabling again must not revive old cookies
         user.disabled = disabled
         user.updated_at = datetime.utcnow()
         await s.commit()

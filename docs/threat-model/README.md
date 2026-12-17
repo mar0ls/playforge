@@ -13,6 +13,9 @@ shows up as a line in a diff instead of only living in someone's head. When the 
 disagree, SECURITY.md's prose and the actual code are authoritative; fix this model to
 match.
 
+The per-category STRIDE analysis, with the open items, is in
+[`STRIDE.md`](STRIDE.md).
+
 ## Setup
 
 ```sh

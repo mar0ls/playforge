@@ -243,5 +243,6 @@ async def chat_stream(messages: list[dict], *, project_context: str = "", projec
         chunks.append(item)
         yield {"type": "token", "text": item}
 
-    result = _finalize(ai, provider, model, retrieved, "".join(chunks).strip(), project_root, key)
+    reply = ai.strip_reasoning("".join(chunks))
+    result = _finalize(ai, provider, model, retrieved, reply, project_root, key)
     yield {"type": "done", **result}

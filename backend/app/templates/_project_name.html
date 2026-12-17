@@ -1,0 +1,3 @@
+{#- Breadcrumb label: the project's name once it loads, its id until then. -#}
+<span x-data='{name: {{ project_id|tojson }}}' x-text="name"
+      x-init="fetch('/api/projects').then(r => r.json()).then(l => { const p = l.find(p => p.id === name); if (p) { name = p.name; document.title = p.name + ' — Playforge' } })">{{ project_id }}</span>

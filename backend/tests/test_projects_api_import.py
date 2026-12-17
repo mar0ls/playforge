@@ -283,3 +283,33 @@ async def test_a_zip_claiming_a_huge_expansion_is_rejected():
         await import_zip(name="p", description="", upload=_upload(buf.getvalue()))
     assert exc.value.status_code == 400
     assert "limit" in exc.value.detail
+
+
+@pytest.mark.parametrize("relative", [".", "..", "projects", "credentials", "import/.."])
+async def test_import_path_refuses_the_app_data_directory(relative):
+    """The data dir holds master.key; a parent of it also contains the copy's own
+    destination, so copytree would recurse into itself."""
+    from app.core.config import settings
+
+    (settings.data_dir / "import").mkdir(parents=True, exist_ok=True)
+    settings.credentials_dir.mkdir(parents=True, exist_ok=True)
+    before = {p.name for p in settings.projects_dir.iterdir()}
+
+    with pytest.raises(HTTPException) as e:
+        await import_path(ImportPathIn(path=f"{settings.data_dir}/{relative}"))
+
+    assert e.value.status_code == 400
+    assert {p.name for p in settings.projects_dir.iterdir()} == before
+
+
+async def test_import_path_still_accepts_the_data_import_folder(cleanup_projects):
+    from app.core.config import settings
+
+    source = settings.data_dir / "import" / "mine"
+    source.mkdir(parents=True, exist_ok=True)
+    (source / "site.yml").write_text("---\n")
+    try:
+        out = await import_path(ImportPathIn(path=str(source)))
+        assert (storage.paths_for(out.id).root / "site.yml").is_file()
+    finally:
+        shutil.rmtree(source, ignore_errors=True)

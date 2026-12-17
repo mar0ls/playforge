@@ -8,6 +8,7 @@ import anthropic
 import yaml
 
 from app.core.playbook_builder import BuilderError, build_playbook
+from .openai_compat import ProviderError, reply_text, strip_reasoning
 from .providers import _openai_chat, _ollama_chat
 # `validate_text` is reached via `ai.validate_text` (late binding) so tests
 # monkeypatching it at the package level propagate here.
@@ -46,17 +47,20 @@ def _gen_user_prompt(description: str, hosts: str) -> str:
 
 
 def _parse_spec(raw: str) -> dict:
-    s = (raw or "").strip()
+    s = strip_reasoning(raw or "")
     if s.startswith("```"):
         s = s.strip("`")
         if s.startswith("json"):
             s = s[4:].lstrip()
+    elif not s.startswith(("{", "[")) and "{" in s:
+        # Without JSON mode, models like to introduce the object with a sentence.
+        s = s[s.index("{"):s.rfind("}") + 1]
     try:
         parsed = json.loads(s)
     except json.JSONDecodeError as e:
-        raise RuntimeError(f"AI did not return valid JSON: {e}")
+        raise ProviderError(f"The model did not return valid JSON ({e}). Try again or use a larger model.")
     if not isinstance(parsed, dict):
-        raise RuntimeError("AI returned JSON that is not an object")
+        raise ProviderError("The model returned JSON that is not an object.")
     return parsed
 
 
@@ -105,7 +109,7 @@ def _openai_generate(description: str, hosts: str, cfg: dict) -> dict:
          {"role": "user", "content": _gen_user_prompt(description, hosts)}],
         cfg, json_mode=True, max_tokens=1500,
     )
-    return _parse_spec(data["choices"][0]["message"]["content"])
+    return _parse_spec(reply_text(data))
 
 
 def _ollama_generate(description: str, hosts: str, cfg: dict) -> dict:

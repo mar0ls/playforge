@@ -4,7 +4,7 @@
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <title>{% block title %}Playforge{% endblock %}</title>
-  <link rel="icon" type="image/png" href="/static/img/favicon.png">
+  {% include "_head_icons.html" %}
   <meta name="csrf-token" content="{{ request.state.csrf_token }}">
   <script nonce="{{ request.state.csp_nonce }}">
     // One wrapper instead of a token argument at ~97 fetch call sites. Only
@@ -32,10 +32,9 @@
 </script>
   <link rel="stylesheet" href="/static/css/app.css">
   <style>
-    .ai-fab { position: fixed; bottom: 20px; right: 20px; width: 54px; height: 54px;
-      border-radius: 50%; border: 1px solid #2f81f7; background: #1f6feb; color: #fff;
-      font-size: 22px; cursor: pointer; z-index: 1000; box-shadow: 0 4px 14px rgba(0,0,0,.4); }
-    .ai-fab:hover { background: #2f81f7; }
+    .ai-fab { position: fixed; bottom: 20px; right: 20px; width: 48px; height: 48px; justify-content: center; padding: 0;
+      border-radius: 14px; z-index: 1000; box-shadow: var(--shadow-lg); }
+    .ai-fab .icon { width: 20px; height: 20px; }
     .ai-dock { position: fixed; bottom: 86px; right: 20px; width: min(460px, 94vw);
       height: min(70vh, 640px); display: flex; flex-direction: column; z-index: 1000;
       background: #0d1117; border: 1px solid #30363d; border-radius: 12px;
@@ -75,7 +74,7 @@
 
   <aside class="sidebar">
     <div class="brand">
-      <img src="/static/img/mark.png" class="brand-mark" alt="Playforge logo">
+      <img src="/static/img/mark.svg" class="brand-mark" alt="">
       <span>Playforge</span>
     </div>
     <nav>
@@ -116,16 +115,14 @@
       </a>
     </nav>
     <div class="spacer"></div>
-    {% if auth_enabled() %}
     <form method="post" action="/logout" style="margin: 0 0 .4rem;">
       <input type="hidden" name="csrf_token" value="{{ request.state.csrf_token }}">
       <button type="submit" class="btn-ghost btn-sm" style="width:100%;">
-        <i class="icon" data-lucide="log-out"></i> Logout
+        <i class="icon" data-lucide="log-out"></i> Sign out
       </button>
     </form>
-    {% endif %}
     <div class="footer-note">
-      v{{ app_version }} &middot; <span class="muted">{% if auth_enabled() %}protected{% else %}single-user mode{% endif %}</span>
+      v{{ app_version }}
     </div>
   </aside>
 
@@ -148,20 +145,22 @@
 <!-- Global slide-out AI assistant. Backed by the shared Alpine `chat` store, so the
      dock and the full /assistant page share ONE conversation (live-synced + remembered). -->
 <div x-data x-init="$store.chat.init()">
-  <button class="ai-fab" x-show="$store.chat.aiEnabled !== false" @click="$store.chat.toggle()"
-          :title="$store.chat.open ? 'Close assistant' : 'Ask the assistant'" x-text="$store.chat.open ? '✕' : '✨'"></button>
+  <button class="ai-fab" x-show="$store.chat.aiEnabled !== false && location.pathname !== '/assistant'" @click="$store.chat.toggle()"
+          :title="$store.chat.open ? 'Close assistant' : 'Open assistant'" aria-label="Assistant">
+    <span x-show="!$store.chat.open"><i class="icon" data-lucide="sparkles"></i></span><span x-show="$store.chat.open" x-cloak><i class="icon" data-lucide="x"></i></span>
+  </button>
 
   <div class="ai-dock" x-show="$store.chat.open" x-cloak>
     <div class="ai-dock-head">
-      <strong>✨ Assistant</strong>
+      <strong><i class="icon" data-lucide="sparkles"></i> Assistant</strong>
       <div class="view-toggle" style="margin-left:.25rem;">
-        <button :class="{active: $store.chat.mode==='chat'}" @click="$store.chat.mode='chat'; $store.chat.persist()">💬</button>
-        <button :class="{active: $store.chat.mode==='agent'}" @click="$store.chat.mode='agent'; $store.chat.persist()">🤖</button>
+        <button :class="{active: $store.chat.mode==='chat'}" @click="$store.chat.mode='chat'; $store.chat.persist()" title="Chat"><i class="icon" data-lucide="message-square"></i></button>
+        <button :class="{active: $store.chat.mode==='agent'}" @click="$store.chat.mode='agent'; $store.chat.persist()" title="Agent"><i class="icon" data-lucide="bot"></i></button>
       </div>
       <span style="flex:1"></span>
-      <button class="btn-ghost btn-sm" @click="$store.chat.clear()" title="Clear conversation" x-show="$store.chat.messages.length">🗑</button>
-      <a href="/assistant" class="btn-ghost btn-sm" title="Open full page">⤢</a>
-      <button class="btn-ghost btn-sm" @click="$store.chat.open=false">✕</button>
+      <button class="btn-ghost btn-sm" @click="$store.chat.clear()" title="Clear conversation" x-show="$store.chat.messages.length"><i class="icon" data-lucide="trash-2"></i></button>
+      <a href="/assistant" class="btn-ghost btn-sm" title="Open full page"><i class="icon" data-lucide="maximize-2"></i></a>
+      <button class="btn-ghost btn-sm" @click="$store.chat.open=false" title="Close"><i class="icon" data-lucide="x"></i></button>
     </div>
 
     <div class="row wrap gap-xs" x-show="$store.chat.mode==='agent'" style="padding:.4rem .6rem 0; align-items:center;">
@@ -176,8 +175,7 @@
     <div class="ai-dock-log" data-chat-log>
       <template x-if="$store.chat.messages.length === 0">
         <div class="muted text-sm" style="padding:.4rem;">
-          Tell me what you want to do — generate a playbook, fix an error, explain a module.
-          Switch to 🤖 to let me act on a project.
+          Ask about Ansible, generate a playbook or troubleshoot a failure. Switch to Agent mode to work directly on a project.
         </div>
       </template>
       <template x-for="(m, i) in $store.chat.messages" :key="i">
@@ -185,7 +183,7 @@
           <span class="muted" x-show="m.streaming && !m.content">thinking…</span>
           <template x-if="m.steps && m.steps.length">
             <div class="text-xs" style="margin-bottom:.3rem;">
-              <strong>🤖 Actions (<span x-text="m.steps.length"></span>):</strong>
+              <strong><i class="icon" data-lucide="bot"></i> Actions (<span x-text="m.steps.length"></span>):</strong>
               <template x-for="(st, si) in m.steps" :key="si">
                 <div style="border-left:2px solid #30363d; padding:.1rem .4rem;">
                   <code x-text="st.tool"></code>
@@ -197,14 +195,14 @@
           </template>
           <template x-if="m.warnings && m.warnings.length">
             <div class="text-xs" style="border:1px solid var(--warn,#d29922); border-radius:6px; padding:.3rem .5rem; margin:.3rem 0;">
-              <strong style="color:var(--warn,#d29922);">🛡️ Safety check:</strong>
+              <strong style="color:var(--warn);"><i class="icon" data-lucide="shield-alert"></i> Safety check</strong>
               <template x-for="w in m.warnings" :key="w"><div x-text="w"></div></template>
             </div>
           </template>
           <template x-if="m.needed && m.needed.length && m.goal">
             <div style="margin:.3rem 0;">
               <button class="btn btn-sm" @click="$store.chat.enableAndRetry(m)"
-                      x-text="m.needed.includes('confirm') ? '🔓 Enable delete/web & retry' : '🔓 Enable changes & retry'"></button>
+                      x-text="m.needed.includes('confirm') ? 'Enable delete/web and retry' : 'Enable changes and retry'"></button>
             </div>
           </template>
           <template x-for="(seg, j) in $store.chat.segments(m.content)" :key="j">
@@ -223,7 +221,7 @@
           </template>
           <template x-if="m.issues && m.issues.length">
             <div class="text-xs" style="border-top:1px solid #30363d; padding-top:.3rem; margin-top:.3rem;">
-              <strong>🛡️ Rule check:</strong>
+              <strong><i class="icon" data-lucide="shield-check"></i> Rule check</strong>
               <template x-for="iss in m.issues" :key="iss.message">
                 <div :style="iss.severity === 'error' ? 'color:var(--fail,#f85149)' : 'color:var(--warn,#d29922)'" x-text="iss.message"></div>
               </template>
@@ -234,7 +232,8 @@
       <div class="ai-msg assistant muted" x-show="$store.chat.busy && !$store.chat.messages.some(x => x.streaming)" x-text="$store.chat.mode==='agent' ? 'working…' : 'thinking…'"></div>
     </div>
 
-    <div class="ai-dock-save card" x-show="$store.chat.saveDialog" x-cloak>
+    <template x-if="$store.chat.saveDialog">
+    <div class="ai-dock-save card">
       <div class="form-row" x-show="$store.chat.projects.length">
         <select x-model="$store.chat.saveDialog.project">
           <template x-for="p in $store.chat.projects" :key="p.id"><option :value="p.id" x-text="p.name"></option></template>
@@ -248,13 +247,14 @@
         <span class="text-xs" :class="$store.chat.saveMsgClass" x-text="$store.chat.saveMsg"></span>
       </div>
     </div>
+    </template>
 
     <form class="ai-dock-input" @submit.prevent="$store.chat.submit()">
       <textarea x-model="$store.chat.input" rows="2"
-                :placeholder="$store.chat.mode==='agent' ? 'Tell the agent what to do…' : 'Ask…  (Enter to send, Shift+Enter for newline)'"
+                :placeholder="$store.chat.mode==='agent' ? 'Describe the task for the agent' : 'Ask a question (Enter to send)'"
                 @input.debounce.600ms="$store.chat.persist()"
                 @keydown.enter="if (!$event.shiftKey) { $event.preventDefault(); $store.chat.submit(); }"></textarea>
-      <button type="submit" :disabled="$store.chat.busy || !$store.chat.input.trim()">➤</button>
+      <button type="submit" :disabled="$store.chat.busy || !$store.chat.input.trim()" title="Send"><i class="icon" data-lucide="send"></i></button>
     </form>
   </div>
 </div>
@@ -262,6 +262,13 @@
 <script nonce="{{ request.state.csp_nonce }}">
   document.addEventListener("DOMContentLoaded", () => lucide.createIcons());
   document.addEventListener("alpine:initialized", () => lucide.createIcons());
+  // Alpine renders x-if / x-for blocks long after load; draw their icons too.
+  let iconsQueued = false;
+  new MutationObserver(() => {
+    if (iconsQueued || !document.querySelector("i[data-lucide]")) return;
+    iconsQueued = true;
+    requestAnimationFrame(() => { iconsQueued = false; lucide.createIcons(); });
+  }).observe(document.body, {childList: true, subtree: true});
 
   // One shared conversation for the dock AND the full /assistant page.
   // Persisted to localStorage (TTL 7 days) so a refresh doesn't wipe it.
@@ -336,7 +343,7 @@
       // Attach a finished reply's validation/files to a message (shared by stream + fallback).
       _applyReply(m, d) {
         const issues = (d.validation && d.validation.playbook_issues) || [];
-        if (d.reply !== undefined) m.content = d.reply || m.content || "(empty response)";
+        if (d.reply !== undefined) m.content = d.reply || m.content || "The model returned an empty response.";
         m.issues = issues; m.playbook_issues = issues;   // dock uses `issues`, page uses `playbook_issues`
         m.invalid_modules = (d.validation && d.validation.invalid_modules) || [];
         m.uninstalled_modules = (d.validation && d.validation.uninstalled_modules) || [];
@@ -369,7 +376,7 @@
               let ev; try { ev = JSON.parse(line); } catch (e) { continue; }
               if (ev.type === "token") { m.content += ev.text; this.scroll(); }
               else if (ev.type === "done") { this._applyReply(m, ev); }
-              else if (ev.type === "error") { m.content = "⚠️ " + ev.message; }
+              else if (ev.type === "error") { m.content = "Error: " + ev.message; }
             }
           }
         } catch (e) {
@@ -381,9 +388,9 @@
                 body: JSON.stringify({messages: history, project_id: this.projectId}),
               });
               const d = await r2.json().catch(() => ({}));
-              if (!r2.ok) m.content = "⚠️ " + (d.detail || "request failed");
+              if (!r2.ok) m.content = "Error: " + (d.detail || "request failed");
               else this._applyReply(m, d);
-            } catch (e2) { m.content = "⚠️ chat failed"; }
+            } catch (e2) { m.content = "Error: the request failed."; }
           }
         } finally {
           m.streaming = false; this.busy = false; this.persist(); this.scroll();
@@ -392,7 +399,7 @@
       async sendAgent() {
         const t = this.input.trim(); if (!t || this.busy) return;
         const proj = this.agentProject || this.projectId;
-        if (!proj) { alert("Pick a project for the agent first."); return; }
+        if (!proj) { alert("Select a project for the agent first."); return; }
         this.agentProject = proj;
         this.messages.push({role: "user", content: t}); this.input = ""; this.busy = true; this.persist(); this.scroll();
         try {
@@ -401,14 +408,17 @@
             body: JSON.stringify({project_id: proj, goal: t, allow_mutate: this.allowMutate, allow_confirm: this.allowConfirm}),
           });
           const d = await r.json().catch(() => ({}));
-          if (!r.ok) { this.messages.push({role: "assistant", agent: true, content: "⚠️ " + (d.detail || "agent failed")}); return; }
+          if (!r.ok) { this.messages.push({role: "assistant", agent: true, content: "Error: " + (d.detail || "the agent failed")}); return; }
           this.messages.push({
             role: "assistant", agent: true,
-            content: d.summary || (d.finished ? "(done)" : "(no summary)"),
+            content: d.summary || (d.finished ? "Task completed." : "The agent stopped without a summary."),
             steps: d.steps || [], stoppedReason: d.stopped_reason || "",
             needed: d.needed_permissions || [], warnings: d.warnings || [], goal: t,
           });
           this.provider = d.provider || this.provider; this.model = d.model || this.model;
+        } catch (e) {
+          this.messages.push({role: "assistant", agent: true,
+                              content: "Error: the connection was lost before the agent replied. Check the project history for changes it may have made."});
         } finally { this.busy = false; this.persist(); this.scroll(); }
       },
       enableAndRetry(m) {
@@ -457,7 +467,7 @@
             if (r.ok) ok++;
           } catch (e) {}
         }
-        this.saveMsg = `Saved ${ok}/${files.length} file(s) ✓`;
+        this.saveMsg = `Saved ${ok} of ${files.length} files`;
         this.saveMsgClass = ok === files.length ? "ok" : "err";
       },
       async saveSnippet() {
@@ -469,7 +479,7 @@
             body: JSON.stringify({path: this.saveDialog.path, content: this.saveDialog.content, message: "Add snippet from assistant"}),
           });
           if (!r.ok) { this.saveMsg = (await r.text()) || "save failed"; this.saveMsgClass = "err"; return; }
-          this.saveMsg = "Saved ✓"; this.saveMsgClass = "ok"; setTimeout(() => { this.saveDialog = null; }, 1200);
+          this.saveMsg = "Saved"; this.saveMsgClass = "ok"; setTimeout(() => { this.saveDialog = null; }, 1200);
         } finally { this.saving = false; }
       },
     });

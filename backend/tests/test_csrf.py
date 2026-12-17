@@ -28,6 +28,8 @@ pytest.importorskip("cryptography")
 
 from starlette.testclient import TestClient
 
+from tests.conftest import sign_in
+
 EVIL = "https://evil.example"
 
 
@@ -39,15 +41,15 @@ def _zip_bytes() -> bytes:
 
 
 @pytest.fixture
-def open_client(clean_users, monkeypatch):
-    """The default deployment: no accounts, no shared password, no cookies."""
-    monkeypatch.delenv("ANSIBLE_GUI_PASSWORD", raising=False)
+def open_client(admin_cookie):
+    """A signed-in browser: the requests a hostile page would try to ride on."""
     from app.main import app
     with TestClient(app) as c:
+        sign_in(c, admin_cookie)
         yield c
 
 
-# --- the multipart vector, in the default mode -------------------------------
+# --- the multipart vector -------------------------------
 
 def test_cross_site_multipart_upload_is_refused(open_client):
     """A hostile page can POST multipart to localhost with no preflight.
@@ -230,7 +232,7 @@ def test_an_unsigned_nonce_echo_is_refused(open_client):
 def test_a_client_with_no_cookie_is_left_to_the_origin_check(open_client):
     """Scripts and curl never pick up the cookie, and a forged cross-site POST
     arrives without it too — that one is refused by Origin, not by this."""
-    open_client.cookies.clear()
+    open_client.cookies.delete(csrf.COOKIE)
     response = open_client.post("/api/projects", json={"name": "scripted"})
     assert response.status_code == 200, response.text
     open_client.delete(f"/api/projects/{response.json()['id']}")
@@ -243,23 +245,22 @@ def test_reads_need_no_token(open_client):
 
 # --- the three form posts ----------------------------------------------------
 
-def test_login_without_a_token_is_refused(clean_users, monkeypatch):
-    monkeypatch.setenv("ANSIBLE_GUI_PASSWORD", "letmein")
+def test_login_without_a_token_is_refused(admin_cookie):
     from app.main import app
     with TestClient(app) as c:
         c.get("/login")
-        response = c.post("/login", data={"password": "letmein"}, follow_redirects=False)
+        response = c.post("/login", data={"username": "admin", "password": "Test-admin1-longer-pw"},
+                          follow_redirects=False)
         assert response.status_code == 403
 
 
-def test_login_with_the_form_token_succeeds(clean_users, monkeypatch):
-    monkeypatch.setenv("ANSIBLE_GUI_PASSWORD", "letmein")
+def test_login_with_the_form_token_succeeds(admin_cookie):
     from app.main import app
     with TestClient(app) as c:
         page = c.get("/login")
         token = re.search(r'name="csrf_token" value="([^"]+)"', page.text).group(1)
-        response = c.post("/login", data={"password": "letmein", "csrf_token": token},
-                          follow_redirects=False)
+        response = c.post("/login", data={"username": "admin", "password": "Test-admin1-longer-pw",
+                                          "csrf_token": token}, follow_redirects=False)
         assert response.status_code == 303, response.text
 
 

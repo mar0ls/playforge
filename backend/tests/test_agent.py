@@ -266,3 +266,35 @@ async def test_warnings_surfaced_from_write_validation():
     ]), allowed_levels={READ, MUTATE})
     assert res.finished
     assert any("locking yourself out" in w for w in res.warnings)
+
+
+@pytest.mark.parametrize("fixed", [False, True])
+async def test_finishing_over_a_broken_file_is_flagged(fixed):
+    results = iter([["ansible.builtin.write_file"], [] if fixed else ["ansible.builtin.write_file"]])
+    tools = {"write_file": Tool("write_file", MUTATE, "write",
+                                lambda a: {"saved": a["path"], "invalid_modules": next(results)})}
+    res = await run_agent("fix", tools, chat_fn=_scripted([
+        _act("write_file", path="site.yml", content="a"),
+        _act("finish", summary="valid now"),          # pushed back once
+        _act("write_file", path="site.yml", content="b"),
+        _act("finish", summary="valid now"),
+    ]), allowed_levels={READ, MUTATE})
+    assert res.finished
+    assert any(w.startswith("Not fixed") for w in res.warnings) is not fixed
+
+
+@pytest.mark.parametrize("after_write,flagged", [
+    ([], True),
+    ([("preview", {"status": "successful"})], False),
+    ([("preview", {"status": "failed"})], True),
+    ([("preview", {"error": "no inventory"})], True),
+])
+async def test_unverified_changes_are_stated_whatever_the_model_claims(after_write, flagged):
+    tools = {"write_file": Tool("write_file", MUTATE, "write", lambda a: {"saved": a["path"]})}
+    replies = [_act("write_file", path="site.yml", content="a")]
+    for name, obs in after_write:
+        tools[name] = Tool(name, MUTATE, name, lambda a, obs=obs: obs)
+        replies.append(_act(name, playbook="site.yml"))
+    replies.append(_act("finish", summary="A dry run was successful."))
+    res = await run_agent("fix", tools, chat_fn=_scripted(replies), allowed_levels={READ, MUTATE})
+    assert any(w.startswith("Not verified") for w in res.warnings) is flagged

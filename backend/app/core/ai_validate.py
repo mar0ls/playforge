@@ -78,9 +78,9 @@ def validate_text(text: str) -> dict:
     """Run deterministic validation checks on AI-generated text.
 
     A module not found by `ansible-doc` is split into two very different cases:
-      * `invalid_modules` — `ansible.builtin.X` that doesn't exist. ansible-core
-        always ships the complete builtin set, so this is a genuine error
-        (e.g. `ansible.builtin.ufw` — ufw lives in `community.general`).
+      * `invalid_modules` — a name that doesn't exist: `ansible.builtin.X`
+        (e.g. `ansible.builtin.ufw` — ufw lives in `community.general`), or one
+        missing from a collection that is installed.
       * `uninstalled_modules` — a plausible module from another namespace
         (`community.*`, `ansible.posix`, ...) we can't see only because that
         collection isn't installed here. NOT a hallucination — it just needs
@@ -119,11 +119,14 @@ def validate_text(text: str) -> dict:
         return out
 
     out["checked_modules"] = True
+    # A collection with any module listed is installed, so a name missing from it
+    # does not exist: telling the user to install the collection would be wrong.
+    installed = {name.rsplit(".", 1)[0] for name in modules}
     invalid, uninstalled = [], []
     for m in mentioned:
         if m in modules or m in _PLATFORM_BUILTINS:
             continue                 # exists (or exists but not loadable on this OS)
-        if m.startswith("ansible.builtin."):
+        if m.startswith("ansible.builtin.") or m.rsplit(".", 1)[0] in installed:
             invalid.append(m)        # genuinely not a builtin → real error
         else:
             uninstalled.append(m)    # likely just an uninstalled collection

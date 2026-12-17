@@ -55,10 +55,17 @@ if ! jq -e . >/dev/null 2>&1 <<<"$EXTRA_VARS_JSON"; then
   exit 2
 fi
 
+# The API needs a signed-in account: set PLAYFORGE_USER and PLAYFORGE_PASSWORD.
+: "${PLAYFORGE_USER:?set PLAYFORGE_USER}" "${PLAYFORGE_PASSWORD:?set PLAYFORGE_PASSWORD}"
+COOKIE_JAR="$(mktemp)"
+curl -fsS -o /dev/null -c "$COOKIE_JAR" \
+  --data-urlencode "username=$PLAYFORGE_USER" \
+  --data-urlencode "password=$PLAYFORGE_PASSWORD" "$BASE_URL/login"
+
 api_post() {
   local path="$1"
   local body="$2"
-  curl -sS -m "$REQUEST_TIMEOUT_SEC" \
+  curl -sS -m "$REQUEST_TIMEOUT_SEC" -b "$COOKIE_JAR" \
     -H 'Content-Type: application/json' \
     -X POST "${BASE_URL}${path}" \
     -d "$body"
@@ -66,7 +73,7 @@ api_post() {
 
 api_get() {
   local path="$1"
-  curl -sS -m "$REQUEST_TIMEOUT_SEC" "${BASE_URL}${path}"
+  curl -sS -m "$REQUEST_TIMEOUT_SEC" -b "$COOKIE_JAR" "${BASE_URL}${path}"
 }
 
 as_bool() {
@@ -84,7 +91,7 @@ check_preflight_bool="$(as_bool "$CHECK_PREFLIGHT")"
 include_targets_bool="$(as_bool "$INCLUDE_TARGETS_PREFLIGHT")"
 
 runs_file="$(mktemp)"
-trap 'rm -f "$runs_file"' EXIT
+trap 'rm -f "$runs_file" "$COOKIE_JAR"' EXIT
 
 preflight_req="$(jq -nc \
   --arg project_id "$PROJECT_ID" \

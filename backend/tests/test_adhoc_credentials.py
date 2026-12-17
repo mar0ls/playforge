@@ -49,7 +49,7 @@ def captured(monkeypatch):
     async def fake_run_adhoc(project_id, host_pattern, module, args="", inventory="", **kw):
         calls.append({"project_id": project_id, "host_pattern": host_pattern,
                       "module": module, "args": args, "inventory": inventory, **kw})
-        return RunResult(status="successful", rc=0, stats={}, failures=[], artifacts_dir="")
+        return RunResult(status="successful", rc=0, stats={}, failures=[])
 
     monkeypatch.setattr(runs_api, "run_adhoc", fake_run_adhoc)
     return calls

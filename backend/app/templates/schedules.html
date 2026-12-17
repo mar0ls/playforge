@@ -24,7 +24,7 @@
         </label>
         <label>Timezone
           <input type="text" x-model="form.timezone" list="tz-list"
-                 placeholder="(empty = UTC) e.g. Europe/Warsaw">
+                 placeholder="UTC, or e.g. Europe/Warsaw">
           <datalist id="tz-list">
             <option value="UTC"></option>
             <option value="Europe/Warsaw"></option>
@@ -39,9 +39,9 @@
         </label>
       </div>
       <p class="muted text-xs" style="margin-top:-0.5rem;">
-        Examples: <code>0 3 * * *</code> (daily 03:00 in the chosen TZ),
+        Examples: <code>0 3 * * *</code> (daily at 03:00),
         <code>*/15 * * * *</code> (every 15 min),
-        <code>0 9 * * 1-5</code> (weekdays 09:00). Leave timezone empty for UTC.
+        <code>0 9 * * 1-5</code> (weekdays at 09:00). An empty timezone means UTC.
       </p>
       <label>Project
         <select x-model="form.project_id" required @change="onProjectChange()">
@@ -59,12 +59,12 @@
           </template>
         </select>
         <template x-if="form.project_id && !templatesForProject.length">
-          <div class="text-xs muted mt-1">No saved templates in this project. Go to project → Run tab → "Save as template".</div>
+          <div class="text-xs muted mt-1">This project has no run templates. Create one on its Run tab with “Save as template”.</div>
         </template>
       </label>
       <div class="checkbox-row">
         <input type="checkbox" id="s-enabled" x-model="form.enabled">
-        <label for="s-enabled" style="margin:0; display:inline;">enabled</label>
+        <label for="s-enabled" style="margin:0; display:inline;">Enabled</label>
       </div>
       <div class="row gap-sm mt-1">
         <button type="submit" :disabled="saving">
@@ -79,7 +79,7 @@
   <template x-if="!schedules.length && !showForm">
     <div class="empty-state">
       <i class="icon" data-lucide="calendar-clock"></i>
-      <p>No schedules yet. Templates → schedules let you run playbooks unattended on a cron.</p>
+      <p>No schedules yet. Save a run as a template, then schedule it to run unattended.</p>
     </div>
   </template>
 
@@ -88,15 +88,15 @@
       <div class="row between">
         <div>
           <div class="row gap-sm" style="align-items: baseline;">
-            <span :class="`badge ${s.enabled ? 'ok' : 'muted'}`" x-text="s.enabled ? 'enabled' : 'disabled'"></span>
+            <span :class="`badge ${s.enabled ? 'ok' : 'muted'}`" x-text="s.enabled ? 'Enabled' : 'Disabled'"></span>
             <strong x-text="s.name"></strong>
             <code class="font-mono text-xs" x-text="s.cron_expr"></code>
             <span class="text-xs muted" x-text="s.timezone ? `(${s.timezone})` : '(UTC)'"></span>
           </div>
-          <div class="text-sm muted" x-text="`project=${s.project_id} template=${s.template_id}`"></div>
+          <div class="text-sm muted" x-text="`Project: ${(projects.find(p => p.id === s.project_id) || {}).name || s.project_id} · Template #${s.template_id}`"></div>
           <div class="text-xs muted">
-            <span x-show="s.next_fire_at">next fire: <span x-text="formatTime(s.next_fire_at)"></span></span>
-            <span x-show="s.last_run_at"> · last run: <span x-text="formatTime(s.last_run_at)"></span>
+            <span x-show="s.next_fire_at">Next run: <span x-text="formatTime(s.next_fire_at)"></span></span>
+            <span x-show="s.last_run_at"> · Last run: <span x-text="formatTime(s.last_run_at)"></span>
               <a x-show="s.last_run_id" :href="`/projects/${s.project_id}/runs/${s.last_run_id}`">#<span x-text="s.last_run_id"></span></a>
             </span>
           </div>

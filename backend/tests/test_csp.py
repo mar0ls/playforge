@@ -61,3 +61,11 @@ def test_inline_scripts_in_the_page_carry_the_header_nonce(client):
     inline = re.findall(r"<script(?![^>]*\bsrc=)[^>]*>", r.text)
     for tag in inline:
         assert f'nonce="{header_nonce}"' in tag, tag
+
+
+def test_workers_may_start_from_blob_urls_but_scripts_may_not(client):
+    """Monaco needs blob: workers; that must not widen what script-src allows."""
+    policy = client.get("/login").headers["content-security-policy"]
+    directives = dict(d.strip().split(" ", 1) for d in policy.split(";"))
+    assert directives["worker-src"] == "'self' blob:"
+    assert "blob:" not in directives["script-src"]

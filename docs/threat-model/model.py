@@ -87,7 +87,7 @@ app = Server(
     controls=Controls(
         isEncrypted=True,  # TLS via a fronting proxy — SECURITY.md: "behind TLS, not public internet"
         authenticatesDestination=True,  # SSH host-key checking left on by default (ansible.cfg scaffold)
-        implementsAuthenticationScheme=True,  # accounts or shared password; signed session cookie, core/auth.py
+        implementsAuthenticationScheme=True,  # accounts only; signed, revocable session cookie, core/auth.py
         hasAccessControl=True,  # RBAC admin/operator/viewer, fail-closed on unmapped routes, core/authz.py
         validatesInput=True,
     ),
@@ -160,7 +160,7 @@ remote = Server(
 Dataflow(
     operator,
     app,
-    "Sign-in (username/password or shared password) and state-changing requests",
+    "Sign-in (username/password) and state-changing requests",
     controls=Controls(
         implementsAuthenticationScheme=True,
         handlesResourceConsumption=True,  # per-IP login throttle, core/auth.py
@@ -169,7 +169,7 @@ Dataflow(
     note=(
         "core/auth.py (scrypt N=2^16, timing-equalised, signed session cookie tied "
         "to the master key), core/authz.py (fail-closed RBAC, enforced on the WS too), "
-        "core/csrf.py (signed-token + Origin double guard, all three auth modes). "
+        "core/csrf.py (signed-token + Origin double guard, in every case). "
         "Every response carries a CSP; hardened 2026-10-23 to drop 'unsafe-inline' "
         "from script-src in favour of a per-request nonce (main.py _csp + csp_nonce), "
         "so an injected <script> without the nonce can't run. 'unsafe-eval' stays "
@@ -223,7 +223,9 @@ Dataflow(
         "Inventory tab opens), so a crafted executable file in an imported project "
         "was arbitrary code execution as the app user — outside run isolation and "
         "below the operator trust boundary. Genuine dynamic inventory still works at "
-        "run time (separate subprocess, gated by `run`). Tests: test_inventory "
+        "run time (separate subprocess, gated by `run`). Linting is different: "
+        "ansible-lint loads the repository's own plugins, so it needs `run` and runs "
+        "under Landlock (core/sandbox.py; see STRIDE.md, E3). Tests: test_inventory "
         "(executable file + executable-in-directory both refused, marker never "
         "written), test_storage (_resolve_safe)."
     ),
