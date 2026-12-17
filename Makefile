@@ -45,7 +45,7 @@ coverage:
 	  -v $(PWD)/backend/pytest.ini:/app/pytest.ini:ro \
 	  -v $(PWD)/backend/requirements-dev.txt:/app/requirements-dev.txt:ro \
 	  playforge:dev \
-	  sh -c "pip install -q -U -r requirements-dev.txt && python -m pytest --cov=app --cov-report=term-missing:skip-covered --cov-fail-under=82"
+	  sh -c "pip install -q -U -r requirements-dev.txt && python -m pytest --cov=app --cov-report=term-missing:skip-covered --cov-fail-under=87"
 
 # Regenerate tests/api_contract.json from the running app. Commit the result with
 # the change that moved the surface: a regenerated snapshot in a diff is the cue

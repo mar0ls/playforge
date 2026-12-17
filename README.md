@@ -30,14 +30,18 @@
 
 ## See it work
 
-A real session with a local `deepseek-r1:14b` model (waiting time is fast-forwarded):
-the assistant writes a playbook, then the agent fixes a failed run and the fixed
-playbook is run again.
+A real session, recorded against a local model served by Ollama (`deepseek-r1:14b`
+here; waiting time is fast-forwarded): the assistant writes a playbook, then the
+agent fixes a failed run and the fixed playbook is run again.
+
+Playforge is not tied to that model. It works with any model Anthropic, OpenAI,
+Ollama or an OpenAI-compatible server such as vLLM can serve (see
+[AI providers](#ai-providers)); how well the agent does depends on the model.
 
 ![Generating a playbook and fixing a failed run with the agent](assets/demo.gif)
 
-The model in the recording also reports a dry run it never performed. Playforge
-states that the change was not verified, next to the model's own summary.
+This model also reports a dry run it never performed. Playforge states that the
+change was not verified, next to the model's own summary.
 
 ## Why Playforge
 
