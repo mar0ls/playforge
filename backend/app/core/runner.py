@@ -11,6 +11,7 @@ import asyncio
 import json
 import os
 import re
+import shlex
 import shutil
 import tempfile
 from dataclasses import dataclass, field
@@ -126,6 +127,17 @@ def _default_inventory(project_root: Path) -> Path | None:
     return None
 
 
+def _safe_limit(project_root: Path, limit: str) -> str:
+    """Ansible reads a file for every element of a limit that starts with `@`
+    ("all,@/etc/x"), so `@` is only accepted as the whole value, naming a file
+    inside the project."""
+    if "@" not in limit:
+        return limit
+    if not limit.startswith("@") or any(sep in limit for sep in ",:"):
+        raise storage.StorageError("in a limit, '@file' cannot be combined with other patterns")
+    return "@" + str(storage._resolve_safe(project_root, limit[1:]))
+
+
 def _cleanup_private_dir(private_data_dir: Path) -> None:
     """Remove the runner's tempdir. Best-effort: a failure to clean up must never
     turn a successful run into an error."""
@@ -194,7 +206,7 @@ def _runner_kwargs(req: RunRequest, private_data_dir: Path,
     if req.skip_tags:
         cmdline_parts += ["--skip-tags", ",".join(req.skip_tags)]
     if req.limit:
-        cmdline_parts += ["--limit", req.limit]
+        cmdline_parts += ["--limit", _safe_limit(pp.root, req.limit)]
     if req.check:
         cmdline_parts.append("--check")
     if req.syntax_check:
@@ -245,7 +257,7 @@ def _runner_kwargs(req: RunRequest, private_data_dir: Path,
         "playbook": str(playbook_path),
         "extravars": extravars,
         "envvars": _project_envvars(pp.root),
-        "cmdline": " ".join(cmdline_parts) if cmdline_parts else None,
+        "cmdline": shlex.join(cmdline_parts) if cmdline_parts else None,
         "quiet": True,                 # we read events from disk, not stdout
         "json_mode": True,
     }
@@ -446,7 +458,7 @@ async def run_adhoc(project_id: str, host_pattern: str, module: str, args: str =
             become_file = private_data_dir / "become_pass"
             become_file.write_text(become_password_content)
             become_file.chmod(0o600)
-            adhoc_kwargs["cmdline"] = f"--become-password-file {become_file}"
+            adhoc_kwargs["cmdline"] = shlex.join(["--become-password-file", str(become_file)])
 
         if ssh_key_content:
             adhoc_kwargs["ssh_key"] = ssh_key_content

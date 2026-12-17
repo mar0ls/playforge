@@ -201,6 +201,11 @@ def _resolve_safe(project_root: Path, relative: str) -> Path:
     return candidate
 
 
+def inside_project(project_root: Path, path: Path) -> bool:
+    """False for a symlink (imported or pulled) that points outside the project."""
+    return path.resolve().is_relative_to(project_root.resolve())
+
+
 def read_file(project_id: str, relative: str) -> str:
     pp = paths_for(project_id)
     target = _resolve_safe(pp.root, relative)
@@ -266,7 +271,7 @@ def commit_all(project_id: str, message: str, *, protect_secrets: bool = False) 
     if protect_secrets:
         secrets = [c for c in changed if _looks_secret(c)]
         if secrets:
-            gi = pp.root / ".gitignore"
+            gi = _resolve_safe(pp.root, ".gitignore")
             existing = gi.read_text().splitlines() if gi.is_file() else []
             additions = [s for s in secrets if s not in existing]
             if additions:
@@ -492,7 +497,7 @@ def walk_files(project_id: str) -> Iterable[Path]:
     """Yield every file in a project as a path relative to the project root."""
     pp = paths_for(project_id)
     for p in pp.root.rglob("*"):
-        if p.is_file() and ".git" not in p.parts:
+        if p.is_file() and ".git" not in p.parts and inside_project(pp.root, p):
             yield p.relative_to(pp.root)
 
 

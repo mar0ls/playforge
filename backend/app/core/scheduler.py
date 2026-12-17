@@ -106,8 +106,10 @@ async def _fire(schedule_id: int) -> None:
         result = await run_playbook(req)
         summary = summarize(result)
         try:
-            from app.core import storage
-            artifacts = await asyncio.to_thread(storage.commit_all, project_id, f"Run #{run_id} artifacts")
+            from app.core import settings_store, storage
+            protect = (await settings_store.get(f"project.{project_id}.protect_secrets")) == "1"
+            artifacts = await asyncio.to_thread(
+                storage.commit_all, project_id, f"Run #{run_id} artifacts", protect_secrets=protect)
         except Exception:
             artifacts = []
     except Exception as e:

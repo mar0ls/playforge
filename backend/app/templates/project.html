@@ -702,6 +702,8 @@ function projectPage(projectId) {
       try {
         const r = await fetch(`/api/projects/${this.projectId}/lint?path=${encodeURIComponent(this.selected)}`,
           { method: "POST" });
+        // Linting needs the `run` capability; a viewer just gets no markers.
+        if (r.status === 403) { this.lintIssues = []; this.applyLintMarkers([]); return; }
         if (!r.ok) { this.lintError = await r.text(); this.lintIssues = []; this.applyLintMarkers([]); return; }
         const data = await r.json();
         if (data.error) { this.lintError = data.error; this.lintIssues = []; }

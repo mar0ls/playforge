@@ -1,4 +1,5 @@
 import asyncio
+import re
 import logging
 import os
 import secrets
@@ -6,7 +7,7 @@ from contextlib import asynccontextmanager
 from pathlib import Path
 from urllib.parse import urlparse
 
-from fastapi import FastAPI, Request, Form
+from fastapi import FastAPI, HTTPException, Request, Form
 from fastapi.responses import HTMLResponse, RedirectResponse, JSONResponse
 from fastapi.staticfiles import StaticFiles
 from fastapi.templating import Jinja2Templates
@@ -498,8 +499,16 @@ async def projects_page(request: Request):
     return templates.TemplateResponse(request, "projects.html", {"active_nav": "projects"})
 
 
+def _require_project_id(project_id: str) -> None:
+    """These pages echo the id into markup and script expressions, so anything
+    that can't be a project id is turned away before it gets that far."""
+    if not re.fullmatch(r"[A-Za-z0-9_-]{1,64}", project_id):
+        raise HTTPException(404, "project not found")
+
+
 @app.get("/projects/{project_id}", response_class=HTMLResponse)
 async def project_page(request: Request, project_id: str):
+    _require_project_id(project_id)
     return templates.TemplateResponse(
         request, "project.html",
         {"project_id": project_id, "active_nav": "projects"},
@@ -508,6 +517,7 @@ async def project_page(request: Request, project_id: str):
 
 @app.get("/projects/{project_id}/runs/{run_id}", response_class=HTMLResponse)
 async def run_detail_page(request: Request, project_id: str, run_id: int):
+    _require_project_id(project_id)
     return templates.TemplateResponse(
         request, "run_detail.html",
         {"project_id": project_id, "run_id": run_id, "active_nav": "projects"},

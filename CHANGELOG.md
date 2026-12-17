@@ -3,6 +3,30 @@
 All notable changes to Playforge are documented here. The format loosely follows
 [Keep a Changelog](https://keepachangelog.com/); versions are tagged in git.
 
+## [1.1.2] — 2026-12-17
+
+Security patch for the 1.1 line, with no change to how you sign in. **2.0.0 has
+more hardening** (accounts only, session revocation, run limits).
+
+### Security
+- **Any signed-in user, including `viewer`, could read any file the app can
+  read**, `master.key` among them, through the Galaxy tab's requirements path.
+  Upgrade, and if untrusted people had access, rotate stored credentials.
+- Reflected cross-site scripting in the project and run pages.
+- Opening a file linted it, running plugins shipped by the repository with the
+  app's secrets in reach. Lint is now sandboxed (needs Linux 5.13+) and needs
+  the `run` capability.
+- Symlinks leading out of a project are no longer indexed for the AI assistant,
+  read by inventory preview, or written and deleted through by Galaxy.
+- `--limit` and tags could add arguments to `ansible-playbook` or read a file
+  outside the project.
+- "Import from path" refuses the app's data directory, except `/data/import`.
+- A git remote beginning with `-` is refused.
+- The first administrator can no longer be created through `POST /api/users`
+  while the setup token is pending.
+- Scheduled runs honour a project's "protect secrets" option.
+- Updated `filelock` and `wcmatch`, which had published vulnerabilities.
+
 ## [1.1.1] — 2026-10-24
 
 ### Changed

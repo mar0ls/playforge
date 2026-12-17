@@ -11,7 +11,7 @@ from fastapi import APIRouter, HTTPException, Request
 from pydantic import BaseModel
 
 from app.core import users as users_core
-from app.core import audit
+from app.core import audit, bootstrap
 
 router = APIRouter(prefix="/api/users", tags=["users"])
 
@@ -54,6 +54,12 @@ async def list_users():
 
 @router.post("", response_model=UserOut, status_code=201)
 async def create_user(payload: UserIn, request: Request = None):  # type: ignore[assignment]
+    # While first-run setup is open, the first account has to come through /setup
+    # and its token.
+    if bootstrap.setup_token() is not None and _actor_id(request) is None \
+            and await users_core.count() == 0 and request is not None:
+        raise HTTPException(403, "create the first administrator at /setup, "
+                                 "using the token from the container log")
     try:
         user = await users_core.create(payload.username, payload.password, payload.role)
     except users_core.UserError as e:

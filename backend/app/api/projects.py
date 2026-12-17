@@ -27,6 +27,7 @@ from app.core.inventory_writer import (
     resolve_hosts_file,
 )
 from app.core.lint import lint_file
+from app.core.config import settings
 from app.core.playbook_builder import BuilderError, build_playbook, preview as preview_playbook
 from app.core.playbook_tags import collect as collect_tags
 from app.models.db import SessionLocal, Project, Run, Credential
@@ -46,6 +47,8 @@ _ALLOWED_CLONE_SCHEMES = ("http", "https", "ssh", "git")
 def _validate_clone_url(url: str) -> None:
     """Refuse a git clone/remote URL that isn't a plain network remote."""
     head = url.split("/", 1)[0]
+    if url.startswith("-"):
+        raise HTTPException(400, "url must not start with '-': git would read it as an option")
     if "::" in head:
         raise HTTPException(400, "git transport helpers (e.g. ext::) are not allowed")
     scheme = urlparse(url).scheme.lower()
@@ -193,6 +196,18 @@ async def import_git(payload: ImportGitIn):
                           created_at=project.created_at)
 
 
+def _refuse_app_data(source: Path) -> None:
+    """A local import must not reach the app's own state: copying it would put the
+    master key and database into a project. `<data>/import` stays open."""
+    source = source.resolve()
+    data = settings.data_dir.resolve()
+    if source.is_relative_to(data / "import"):
+        return
+    if source.is_relative_to(data) or data.is_relative_to(source):
+        raise HTTPException(400, f"cannot import the application's own data directory; "
+                                 f"put the project under {data / 'import'}")
+
+
 @router.post("/import-path", response_model=ProjectOut)
 async def import_path(payload: ImportPathIn):
     """Import an existing Ansible project from a local directory path on the server."""
@@ -203,6 +218,7 @@ async def import_path(payload: ImportPathIn):
         raise HTTPException(404, f"path does not exist: {source}")
     if not source.is_dir():
         raise HTTPException(400, f"not a directory: {source}")
+    _refuse_app_data(source)
 
     name = payload.name or source.name
     try:
@@ -407,7 +423,10 @@ async def galaxy_status(project_id: str, requirements_path: str = "requirements.
         paths = storage.paths_for(project_id)
     except storage.StorageError as e:
         raise HTTPException(404, str(e))
-    req = paths.root / requirements_path
+    try:
+        req = galaxy.requirements_file(paths.root, requirements_path)
+    except galaxy.GalaxyError as e:
+        raise HTTPException(400, str(e))
     return {
         "requirements_path": requirements_path,
         "requirements": req.read_text() if req.is_file() else None,
@@ -675,6 +694,8 @@ def add_inventory_host(project_id: str, payload: InventoryHostIn):
     except FileNotFoundError as e:
         raise HTTPException(404, str(e))
 
+    if not storage.inside_project(paths.root, hosts_file):
+        raise HTTPException(400, "inventory path escapes project")
     text = hosts_file.read_text()
     # resolve_hosts_file() returns a symlink-resolved path, so compare against the
     # equally-resolved root — otherwise relative_to() raises when the data dir
