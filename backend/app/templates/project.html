@@ -3,7 +3,7 @@
 {% block breadcrumb %}
   <a href="/projects" class="muted">Projects</a>
   <span class="sep">/</span>
-  <span x-text="title" x-data="{title: '{{ project_id }}'}">{{ project_id }}</span>
+  {% include "_project_name.html" %}
 {% endblock %}
 {% block head_extra %}
   <!-- Monaco is vendored into the image (Dockerfile) and served from /vendor.
@@ -13,7 +13,7 @@
 {% endblock %}
 
 {% block content %}
-<section x-data="projectPage('{{ project_id }}')" x-init="load()">
+<section x-data='projectPage({{ project_id|tojson }})' x-init="load()">
 
   <div class="tabs">
     <a href="#" :class="{active: tab === 'overview'}" @click.prevent="tab = 'overview'">Overview</a>
@@ -54,7 +54,7 @@ function projectPage(projectId) {
     runForm: { playbook: "", inventory: "", limit: "", checkMode: false, syntaxOnly: false, verbosity: 0 },
     availableTags: [], selectedTags: [], selectedSkipTags: [], customTagsRaw: "",
     invData: { hosts: [], groups: {} },
-    running: false, logLines: [], plays: [], showRaw: false, summary: null, history: [],
+    running: false, logLines: [], plays: [], showRaw: false, summary: null, runHistory: [],
     preview: null, previewing: false, planNarration: "", narrating: false,
     dirty: false, saving: false,
     lintIssues: [], lintError: "", linting: false,
@@ -98,7 +98,7 @@ function projectPage(projectId) {
       this.flatTree = this.flatten(treeR.tree, "", 0);
       this.counts.files = this.flatTree.filter(n => !n.isDir).length;
       this.detected = detR || {playbooks: [], inventories: [], roles: []};
-      this.history = histR || [];
+      this.runHistory = histR || [];
       this.templates = tplR || [];
       this.allCreds = credR || [];
       this.sshCreds = (credR || []).filter(c => c.kind === "ssh_key");
@@ -117,6 +117,14 @@ function projectPage(projectId) {
       }
       if (!this.runForm.inventory && (this.detected.inventories || []).length) {
         this.runForm.inventory = this.detected.inventories[0];
+      }
+      // Deep-link from "Re-run with same parameters" on the run page.
+      const rerun = new URLSearchParams(location.search);
+      if (rerun.get("rerun")) {
+        this.runForm.playbook = rerun.get("playbook") || this.runForm.playbook;
+        this.runForm.inventory = rerun.get("inventory") || this.runForm.inventory;
+        this.customTagsRaw = rerun.get("tags") || "";
+        this.tab = "run";
       }
       await this.loadInventoryHosts();
       await this.loadTags();
@@ -142,7 +150,7 @@ function projectPage(projectId) {
         method: "PUT", headers: {"Content-Type": "application/json"},
         body: JSON.stringify({protect_secrets: this.protectSecrets}),
       });
-      if (!r.ok) { this.protectSecrets = !this.protectSecrets; alert("failed to save setting"); }
+      if (!r.ok) { this.protectSecrets = !this.protectSecrets; alert("The setting could not be saved."); }
     },
 
     async loadGit() {
@@ -192,7 +200,7 @@ function projectPage(projectId) {
         const r = await fetch(`/api/projects/${this.projectId}/runbook`, {method: "POST"});
         const d = await r.json().catch(() => ({}));
         if (!r.ok) { this.runbook.error = d.detail || "generation failed"; return; }
-        this.runbook.md = d.markdown || "(empty)";
+        this.runbook.md = d.markdown || "The model returned an empty runbook.";
         this.$nextTick(() => lucide.createIcons());
       } finally { this.runbook.busy = false; }
     },
@@ -227,7 +235,7 @@ function projectPage(projectId) {
         });
         const d = await r.json().catch(() => ({}));
         if (!r.ok) { this.galaxy.error = d.detail || "install failed"; return; }
-        this.galaxy.output = d.output || "(done)";
+        this.galaxy.output = d.output || "Completed with no output.";
         this.galaxy.installed = d.installed || this.galaxy.installed;
         this.$nextTick(() => lucide.createIcons());
       } finally { this.galaxy.busy = false; }
@@ -243,7 +251,7 @@ function projectPage(projectId) {
         });
         const d = await r.json().catch(() => ({}));
         if (!r.ok) { this.galaxy.error = d.detail || "install failed"; return; }
-        this.galaxy.output = d.output || "(done)";
+        this.galaxy.output = d.output || "Completed with no output.";
         this.galaxy.installed = d.installed || this.galaxy.installed;
         this.galaxy.addName = "";
         await this.loadGalaxy();  // refresh requirements.yml preview
@@ -702,6 +710,8 @@ function projectPage(projectId) {
       try {
         const r = await fetch(`/api/projects/${this.projectId}/lint?path=${encodeURIComponent(this.selected)}`,
           { method: "POST" });
+        // Linting needs the `run` capability; a viewer just gets no markers.
+        if (r.status === 403) { this.lintIssues = []; this.applyLintMarkers([]); return; }
         if (!r.ok) { this.lintError = await r.text(); this.lintIssues = []; this.applyLintMarkers([]); return; }
         const data = await r.json();
         if (data.error) { this.lintError = data.error; this.lintIssues = []; }

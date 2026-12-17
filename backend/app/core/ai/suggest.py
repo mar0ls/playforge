@@ -4,6 +4,10 @@ from __future__ import annotations
 import asyncio
 import json
 
+import yaml
+
+from .openai_compat import ProviderError
+
 
 SUGGEST_SYSTEM = """You are an Ansible expert fixing a failed task. Given the failure
 record and the playbook that produced it, propose ONE concrete fix.
@@ -32,6 +36,18 @@ def _suggest_user_prompt(failure: dict, playbook_path: str, playbook_content: st
     )
 
 
+def _is_playbook(text: str) -> bool:
+    try:
+        doc = yaml.safe_load(text)
+    except yaml.YAMLError:
+        # Vault and other custom tags don't load safely; judge by the shape.
+        return any(line.startswith(("- hosts:", "  hosts:", "- import_playbook:"))
+                   for line in text.splitlines())
+    return (isinstance(doc, list) and bool(doc)
+            and all(isinstance(p, dict) and any(k.split(".")[-1] in ("hosts", "import_playbook") for k in p)
+                    for p in doc))
+
+
 async def suggest_fix(failure: dict, *, playbook_path: str = "", playbook_content: str = "") -> dict:
     from app.core import ai
 
@@ -39,17 +55,30 @@ async def suggest_fix(failure: dict, *, playbook_path: str = "", playbook_conten
     if provider is None:
         raise RuntimeError("no AI provider configured")
     user = _suggest_user_prompt(failure, playbook_path, playbook_content)
-    parsed = await asyncio.to_thread(ai._provider_json, provider, SUGGEST_SYSTEM, user, cfg)
+    try:
+        parsed = await asyncio.to_thread(ai._provider_json, provider, SUGGEST_SYSTEM, user, cfg)
+    except ProviderError:
+        # A whole file escaped into one JSON string goes wrong now and then; sampling again usually works.
+        parsed = await asyncio.to_thread(ai._provider_json, provider, SUGGEST_SYSTEM, user, cfg)
 
     new_content = parsed.get("new_content")
     if not isinstance(new_content, str) or not new_content.strip():
         new_content = None
+    manual_steps = [str(s) for s in (parsed.get("manual_steps") or []) if s]
+    target = str(parsed.get("target_path") or playbook_path or "")
+    # "Apply" overwrites the file, and smaller models like to answer with just the
+    # corrected task. Never offer that as a replacement for a whole playbook.
+    if (new_content and target.removeprefix("./") == playbook_path and _is_playbook(playbook_content)
+            and not _is_playbook(new_content)):
+        new_content = None
+        manual_steps.append("The model returned only part of the playbook, so it cannot be applied "
+                            "automatically. Make the change described above in the editor.")
     return {
         "provider": provider, "model": cfg.get("model", ""),
         "root_cause": str(parsed.get("root_cause") or ""),
         "fix_summary": str(parsed.get("fix_summary") or ""),
-        "target_path": str(parsed.get("target_path") or playbook_path or ""),
+        "target_path": target,
         "new_content": new_content,
-        "manual_steps": [str(s) for s in (parsed.get("manual_steps") or []) if s],
+        "manual_steps": manual_steps,
         "validation": ai.validate_text(new_content or ""),
     }

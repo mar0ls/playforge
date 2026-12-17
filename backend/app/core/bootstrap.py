@@ -106,13 +106,8 @@ def check_setup_token(candidate: str) -> bool:
 
 
 async def prepare() -> None:
-    """Run at startup: apply the env bootstrap, else open token-gated setup.
-
-    Setup is only opened when there is no other way in. An install running on the
-    legacy shared password is already reachable by its operator, so it is left
-    alone rather than being nudged toward accounts it didn't ask for.
-    """
-    from app.core import auth, users
+    """Run at startup: apply the env bootstrap, else open token-gated setup."""
+    from app.core import users
 
     if await apply_env_bootstrap():
         clear_setup_token()
@@ -120,9 +115,6 @@ async def prepare() -> None:
     if await users.count() > 0:
         clear_setup_token()
         return
-    if auth.auth_enabled():
-        # Single-password mode: reachable, and switching it to accounts is the
-        # operator's decision, not something a first boot should force.
-        clear_setup_token()
-        return
+    if os.getenv("ANSIBLE_GUI_PASSWORD"):
+        log.warning("ANSIBLE_GUI_PASSWORD is no longer used: signing in takes an account.")
     issue_setup_token()

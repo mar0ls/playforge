@@ -18,7 +18,14 @@ set -euo pipefail
 
 BASE_URL="${BASE_URL:-http://127.0.0.1:8765}"
 
-req() { curl -fsS -m 60 "$@"; }
+# The API needs a signed-in account: set PLAYFORGE_USER and PLAYFORGE_PASSWORD.
+: "${PLAYFORGE_USER:?set PLAYFORGE_USER}" "${PLAYFORGE_PASSWORD:?set PLAYFORGE_PASSWORD}"
+COOKIE_JAR="$(mktemp)"
+curl -fsS -o /dev/null -c "$COOKIE_JAR" \
+  --data-urlencode "username=$PLAYFORGE_USER" \
+  --data-urlencode "password=$PLAYFORGE_PASSWORD" "$BASE_URL/login"
+trap 'rm -f "$COOKIE_JAR"' EXIT
+req() { curl -fsS -m 60 -b "$COOKIE_JAR" "$@"; }
 jget() { python3 -c "import sys,json;print(json.load(sys.stdin)[sys.argv[1]])" "$1"; }
 
 echo "→ creating demo project…"

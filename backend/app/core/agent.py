@@ -104,6 +104,20 @@ Tools available to you right now:
 {disabled}"""
 
 
+def _unverified_changes(steps: list[dict]) -> bool:
+    unverified = False
+    for step in steps:
+        obs = step.get("observation") or {}
+        if "error" in obs:
+            continue
+        if step.get("tool") in ("write_file", "move", "delete"):
+            unverified = True
+        elif step.get("tool") in ("preview", "run_playbook") and obs.get("status") != "failed" \
+                and obs.get("overall") != "failed":
+            unverified = False
+    return unverified
+
+
 async def run_agent(
     goal: str,
     tools: dict[str, Tool],
@@ -169,6 +183,14 @@ async def run_agent(
                 continue
             result.summary = str(args.get("summary", "")).strip()
             result.finished = True
+            # Models report dry runs they never did and success over broken files,
+            # so what actually happened is stated next to their summary.
+            if open_errors:
+                result.warnings = [*warnings, "Not fixed: the last file the agent wrote still has errors ("
+                                   + "; ".join(open_errors) + "). Review it before running."]
+            elif _unverified_changes(result.steps):
+                result.warnings = [*warnings, "Not verified: the agent changed files but did not complete "
+                                   "a dry run or a run afterwards."]
             result.needed_levels = sorted(needed)
             return result
 

@@ -13,22 +13,22 @@
     <div class="stat-tile accent">
       <div class="label">Projects</div>
       <div class="value" x-text="stats.projects ?? '—'"></div>
-      <div class="delta">Total imported / created</div>
+      <div class="delta">Created or imported</div>
     </div>
     <div class="stat-tile">
-      <div class="label">Runs (total)</div>
+      <div class="label">Total runs</div>
       <div class="value" x-text="stats.runs_total ?? '—'"></div>
       <div class="delta">Across all projects</div>
     </div>
     <div class="stat-tile ok">
       <div class="label">Successful</div>
       <div class="value" x-text="stats.runs_ok ?? '—'"></div>
-      <div class="delta">overall = ok</div>
+      <div class="delta">Completed without errors</div>
     </div>
     <div class="stat-tile fail">
       <div class="label">Failed</div>
       <div class="value" x-text="stats.runs_failed ?? '—'"></div>
-      <div class="delta">need investigation</div>
+      <div class="delta">Require attention</div>
     </div>
   </div>
 
@@ -48,7 +48,7 @@
       <template x-if="recent.length === 0">
         <div class="empty-state">
           <i class="icon" data-lucide="play-circle"></i>
-          <p>No runs yet. Import or create a project, pick a playbook, hit Run.</p>
+          <p>No runs yet. Create or import a project, then run a playbook.</p>
         </div>
       </template>
       <table x-show="recent.length">
@@ -76,18 +76,17 @@
         <h3>Quick actions</h3>
         <div class="row wrap gap-sm">
           <a href="/projects?new=1" class="btn btn-secondary"><i class="icon" data-lucide="plus"></i> New project</a>
-          <a href="/projects?import=path" class="btn btn-secondary"><i class="icon" data-lucide="folder-input"></i> Open server path</a>
+          <a href="/projects?import=path" class="btn btn-secondary"><i class="icon" data-lucide="folder-input"></i> Import from server</a>
           <a href="/projects?import=git" class="btn btn-secondary"><i class="icon" data-lucide="git-branch"></i> Import from git</a>
-          <a href="/projects?import=zip" class="btn btn-secondary"><i class="icon" data-lucide="upload"></i> Upload .zip</a>
+          <a href="/projects?import=zip" class="btn btn-secondary"><i class="icon" data-lucide="upload"></i> Upload archive</a>
         </div>
       </div>
 
       <div class="card">
         <h3>System</h3>
-        <div class="text-sm muted">
-          <div class="row between"><span>Data dir</span><span class="font-mono text-xs" x-text="sys.data_dir || '—'"></span></div>
-          <div class="row between"><span>Ansible</span><span class="font-mono text-xs" x-text="sys.ansible || '—'"></span></div>
-          <div class="row between"><span>Mode</span><span class="font-mono text-xs">single-user</span></div>
+        <div class="kv text-sm muted">
+          <span>Data directory</span><span class="font-mono text-xs" x-text="sys.data_dir || '—'"></span>
+          <span>Ansible</span><span class="font-mono text-xs" x-text="sys.ansible || '—'"></span>
         </div>
       </div>
     </div>
@@ -116,7 +115,7 @@ function dashboard() {
       if (!r.ok) { alert("Failed to clear run history."); return; }
       const d = await r.json().catch(() => ({}));
       await this.load();
-      if (d.deleted !== undefined) console.log(`cleared ${d.deleted} run(s)`);
+      if (d.deleted !== undefined) console.log(`cleared ${d.deleted} runs`);
     },
     badgeFor(s) {
       if (s === "ok" || s === "successful") return "ok";

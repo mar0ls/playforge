@@ -23,7 +23,6 @@ import secrets
 
 COOKIE = "agui_csrf"
 HEADER = "x-csrf-token"
-FORM_FIELD = "csrf_token"
 
 _NONCE_BYTES = 32
 

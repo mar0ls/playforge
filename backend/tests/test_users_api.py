@@ -31,13 +31,13 @@ async def _clean(clean_users):
 
 
 async def _admin(name="boss"):
-    return await users_core.create(name, "pw", users_core.ADMIN)
+    return await users_core.create(name, "Pw-1x-longer-pw", users_core.ADMIN)
 
 
 # --- create / list -----------------------------------------------------------
 
 async def test_create_returns_the_account_without_a_password_field():
-    out = await create_user(UserIn(username="viewer1", password="pw", role="viewer"))
+    out = await create_user(UserIn(username="viewer1", password="Pw-1x-longer-pw", role="viewer"))
 
     assert out.username == "viewer1"
     assert out.role == "viewer"
@@ -45,20 +45,20 @@ async def test_create_returns_the_account_without_a_password_field():
 
 
 async def test_created_account_can_sign_in():
-    await create_user(UserIn(username="opsguy", password="pw", role="operator"))
-    assert await users_core.authenticate("opsguy", "pw") is not None
+    await create_user(UserIn(username="opsguy", password="Pw-1x-longer-pw", role="operator"))
+    assert await users_core.authenticate("opsguy", "Pw-1x-longer-pw") is not None
 
 
 async def test_create_rejects_a_bad_role():
     with pytest.raises(HTTPException) as e:
-        await create_user(UserIn(username="x1", password="pw", role="wizard"))
+        await create_user(UserIn(username="x1", password="Pw-1x-longer-pw", role="wizard"))
     assert e.value.status_code == 400
 
 
 async def test_create_rejects_a_duplicate():
-    await create_user(UserIn(username="dup", password="pw"))
+    await create_user(UserIn(username="dup", password="Pw-1x-longer-pw"))
     with pytest.raises(HTTPException) as e:
-        await create_user(UserIn(username="dup", password="pw"))
+        await create_user(UserIn(username="dup", password="Pw-1x-longer-pw"))
     assert e.value.status_code == 400
 
 
@@ -73,7 +73,7 @@ async def test_list_never_exposes_a_hash():
 
 async def test_promote_a_viewer_to_operator():
     admin = await _admin()
-    target = await users_core.create("junior", "pw", users_core.VIEWER)
+    target = await users_core.create("junior", "Pw-1x-longer-pw", users_core.VIEWER)
 
     out = await update_user(target.id, UserUpdate(role="operator"), _Req(admin))
 
@@ -82,21 +82,21 @@ async def test_promote_a_viewer_to_operator():
 
 async def test_disable_an_account_and_it_can_no_longer_sign_in():
     admin = await _admin()
-    target = await users_core.create("leaver", "pw", users_core.OPERATOR)
+    target = await users_core.create("leaver", "Pw-1x-longer-pw", users_core.OPERATOR)
 
     await update_user(target.id, UserUpdate(disabled=True), _Req(admin))
 
-    assert await users_core.authenticate("leaver", "pw") is None
+    assert await users_core.authenticate("leaver", "Pw-1x-longer-pw") is None
 
 
 async def test_reset_a_password():
     admin = await _admin()
-    target = await users_core.create("forgetful", "old", users_core.VIEWER)
+    target = await users_core.create("forgetful", "Old-pw1-longer-pw", users_core.VIEWER)
 
-    await update_user(target.id, UserUpdate(password="new"), _Req(admin))
+    await update_user(target.id, UserUpdate(password="New-pw1-longer-pw"), _Req(admin))
 
-    assert await users_core.authenticate("forgetful", "old") is None
-    assert await users_core.authenticate("forgetful", "new") is not None
+    assert await users_core.authenticate("forgetful", "Old-pw1-longer-pw") is None
+    assert await users_core.authenticate("forgetful", "New-pw1-longer-pw") is not None
 
 
 async def test_update_missing_user_is_404():
@@ -142,16 +142,16 @@ async def test_admin_cannot_delete_themselves():
 async def test_admin_can_still_change_their_own_password():
     admin = await _admin()
 
-    await update_user(admin.id, UserUpdate(password="rotated"), _Req(admin))
+    await update_user(admin.id, UserUpdate(password="Rotated-1-longer-pw"), _Req(admin))
 
-    assert await users_core.authenticate("boss", "rotated") is not None
+    assert await users_core.authenticate("boss", "Rotated-1-longer-pw") is not None
 
 
 # --- delete ------------------------------------------------------------------
 
 async def test_delete_removes_the_account():
     admin = await _admin()
-    target = await users_core.create("temp", "pw", users_core.VIEWER)
+    target = await users_core.create("temp", "Pw-1x-longer-pw", users_core.VIEWER)
 
     await delete_user(target.id, _Req(admin))
 
@@ -161,10 +161,11 @@ async def test_delete_removes_the_account():
 async def test_cannot_delete_the_last_admin():
     admin = await _admin()
     # Deleted by someone else, so the self-delete guard isn't what stops it.
-    other = await users_core.create("bystander", "pw", users_core.VIEWER)
+    other = await users_core.create("bystander", "Pw-1x-longer-pw", users_core.VIEWER)
 
     with pytest.raises(HTTPException) as e:
         await delete_user(admin.id, _Req(other))
 
     assert e.value.status_code == 400
     assert "last admin" in e.value.detail
+

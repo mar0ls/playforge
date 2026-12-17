@@ -84,12 +84,18 @@ def _m002_run_user_id(conn) -> None:
     add_column(conn, "runs", "user_id", "INTEGER")
 
 
+def _m003_user_session_version(conn) -> None:
+    """`users.session_version` — lets logout and password changes revoke cookies."""
+    add_column(conn, "users", "session_version", "INTEGER NOT NULL DEFAULT 0")
+
+
 MIGRATIONS: list[tuple[int, str, object]] = [
     (1, "run_and_schedule_columns", _m001_run_and_schedule_columns),
     (2, "run_user_id", _m002_run_user_id),
+    (3, "user_session_version", _m003_user_session_version),
 ]
 
-SCHEMA_VERSION = 2
+SCHEMA_VERSION = 3
 
 
 # --- version bookkeeping -----------------------------------------------------

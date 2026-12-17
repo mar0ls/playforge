@@ -70,12 +70,11 @@ def test_every_api_route_has_a_capability():
 # --- the shape of each role --------------------------------------------------
 
 # POSTs that carry a payload but change nothing on disk, so a viewer may call
-# them. Verified against the handlers: `lint` only reads, `playbook/preview`
+# them. Verified against the handlers: `playbook/preview`
 # renders YAML without saving, and none of the assistant endpoints write — the
 # agent is the only AI route that touches the repo, and it sits behind `run`.
 # Anything added here is a deliberate decision that the route is side-effect-free.
 READ_ONLY_POSTS = {
-    "/api/projects/x/lint",
     "/api/projects/x/playbook/preview",
     "/api/ai/chat",
     "/api/ai/chat/stream",
@@ -183,3 +182,9 @@ def test_unknown_route_denies_everyone():
     assert required_capability("GET", "/api/not-a-real-endpoint") is None
     for role in (ADMIN, OPERATOR, VIEWER):
         assert allowed(role, "GET", "/api/not-a-real-endpoint") is False
+
+
+def test_viewer_cannot_lint_because_lint_loads_project_plugins():
+    assert required_capability("POST", "/api/projects/x/lint") == "run"
+    assert allowed(VIEWER, "POST", "/api/projects/x/lint") is False
+    assert allowed(OPERATOR, "POST", "/api/projects/x/lint") is True

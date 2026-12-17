@@ -8,14 +8,8 @@ Please don't open a public issue for anything exploitable.
 
 ## What Playforge is today
 
-**Accounts and roles, or a single shared password.** Which one is in effect
-depends on whether any accounts exist:
-
-| Accounts | `ANSIBLE_GUI_PASSWORD` | Behaviour |
-|---|---|---|
-| yes | — | Sign in with a username; the role decides what you may call |
-| no | set | One shared password, full access, as before |
-| no | unset | No authentication at all |
+**Accounts and roles.** Every request needs a signed-in account; until the first
+administrator exists, only `/setup` and the health check answer.
 
 Roles are `admin`, `operator` and `viewer`. Every API route maps to a required
 capability, an unmapped route denies everyone, and a test enumerates the real
@@ -76,17 +70,18 @@ Verified behaviour, not aspiration:
 
 | Area | Behaviour |
 |---|---|
-| Auth | Accounts when any exist, else the shared password, else open. See the table above. |
-| First admin | From `ANSIBLE_GUI_ADMIN_USER`/`_PASSWORD` (or their `_FILE` form) at startup, or via `/setup` guarded by a one-time token printed to the container log. The token closes the window where anyone reaching the published port could claim the instance before the operator does. |
+| Auth | Accounts only. No anonymous or shared-password access. |
+| First admin | From `ANSIBLE_GUI_ADMIN_USER`/`_PASSWORD` (or their `_FILE` form) at startup, or via `/setup` guarded by a one-time token printed to the container log, so reaching the port first is not enough to claim the instance. |
 | Roles | Per-route capability check, fail-closed on unmapped routes. Enforced on the WebSocket too, which HTTP middleware doesn't cover. |
-| Revocation | The account is re-read on every request, so disabling or deleting one ends its sessions immediately rather than at token expiry. |
-| Passwords | scrypt (N=2^16, r=8, p=1) with per-password salt; cost parameters stored in the hash and upgraded on next sign-in. A missing account costs the same time as a wrong password, so timing can't enumerate usernames. |
-| Session | HMAC-signed expiring token, `HttpOnly`, `SameSite=Lax`, `Secure` when served over HTTPS. Signing key derives from the password *and* the credential master key, so a leaked cookie can't be forged with either alone. |
+| Revocation | The account is re-read on every request. Signing out, a password change, disabling or deleting an account end all of its sessions at once. |
+| Passwords | At least 12 characters with lower and upper case, a digit and a special character. scrypt (N=2^16, r=8, p=1) with per-password salt; cost parameters stored in the hash and upgraded on next sign-in. A missing account costs the same time as a wrong password, so timing can't enumerate usernames. |
+| Session | HMAC-signed expiring token, `HttpOnly`, `SameSite=Lax`, `Secure` over HTTPS, including behind a proxy that sends `X-Forwarded-Proto`. The signing key derives from the credential master key. |
 | Login throttling | 5 failed attempts per client address triggers a lockout, doubling from 30s to a 15min cap. Fails closed: the correct password is refused while locked. |
 | WebSockets | The run WebSocket re-checks the origin, the session and the role itself — HTTP middleware doesn't cover the WS scope. Without them: a hostile page could open a socket from a browser the operator already had open, a LAN attacker could open one and run playbooks, and a viewer could bypass the capability check on `POST /api/runs` by using the socket instead. |
 | Credentials | Encrypted at rest with Fernet. The key lives at `/data/master.key` (0600) or comes from `ANSIBLE_GUI_MASTER_KEY`. Secrets are never returned by the API. |
 | Run secrets | Vault/become passwords and SSH keys are written to 0600 files in a per-run temp dir, which is deleted after the run. |
-| Project files | Every path is resolved and confined to the project directory; `..` and absolute paths are refused. |
+| Project files | Every path, including the playbook and inventory of a run, is resolved and confined to the project directory; `..` and absolute paths are refused. |
+| Run limits | A run is stopped after 60 minutes and at most 4 execute at once; both are configurable. |
 | Rendered output | Model and file content is HTML-escaped before any Markdown formatting is re-introduced, so a prompt-injected reply can't inject script. |
 | Cross-site | State-changing requests must pass an origin check (`Sec-Fetch-Site`, else `Origin` vs `Host`), and must carry a signed CSRF token whenever the browser sent the CSRF cookie. Enforced in all three auth modes; the WebSocket handshake checks `Origin` itself. |
 | Headers | CSP, `X-Frame-Options: DENY`, `nosniff`, `no-referrer` on every response. |
@@ -107,13 +102,9 @@ A request carrying neither header is allowed. `curl`, scripts and
 the browser attaches it to every cross-origin request — so absence means no
 browser was tricked into sending it.
 
-This runs in all three auth modes, and the default one is the reason it has to.
-With no accounts and no `ANSIBLE_GUI_PASSWORD` there is no session cookie, so
-`SameSite` had nothing to withhold, and an instance on `127.0.0.1` could be
-driven by any page open in the same browser. JSON endpoints were shielded by the browser's own
-CORS preflight, but `multipart/form-data` needs no preflight, and
-`POST /api/projects/import-zip` accepts it. `tests/test_csrf.py` reproduces the
-request that used to succeed and now asserts it is refused.
+`SameSite=Lax` alone would not be enough, since `multipart/form-data` needs no
+CORS preflight and `POST /api/projects/import-zip` accepts it.
+`tests/test_csrf.py` reproduces that request and asserts it is refused.
 
 On top of that, a page carries a **signed token**. The cookie holds a nonce and
 the token is an HMAC of that nonce under the server key, so planting a cookie —
@@ -143,12 +134,26 @@ still in place; they are now further layers rather than the only one.
 
 ### CSP caveat
 
-`script-src` allows `'unsafe-inline'` and `'unsafe-eval'`. Every page template
-carries an inline `<script>` block and the vendored htmx builds handlers with
-`Function()`/`eval()`, so removing them blanks the UI. The policy still blocks
-loading script from another origin, and `connect-src 'self'` means injected
-script has nowhere to exfiltrate to. Tightening this needs the inline blocks
-moved into files and a nonce; it isn't done yet.
+`script-src` allows only our own files and inline blocks carrying a per-request
+nonce, but still needs `'unsafe-eval'`: Alpine evaluates its directives with
+`Function()`, and so does the vendored htmx. Markup that reaches an Alpine
+attribute is therefore executed despite the nonce, which is why values placed in
+templates have to be validated and encoded.
+
+### Linting runs project code, in a sandbox
+
+`ansible-lint` loads the plugins a repository ships, and the editor lints YAML
+files as they are opened. Lint therefore needs the `run` capability and runs
+under Linux Landlock, whatever `run.isolation` says: the project is read-only,
+`/data` and other processes are out of reach, the environment is scrubbed and
+TCP is closed (kernel 6.7 or newer). On a host without Landlock lint is refused.
+This protects the app from a file you only opened; running a playbook from the
+same repository still runs its code.
+
+## Threat model
+
+[`docs/threat-model/STRIDE.md`](docs/threat-model/STRIDE.md) walks through each
+STRIDE category, including what is not covered.
 
 ## Backups hold your secrets
 
@@ -165,7 +170,9 @@ Losing `master.key` means the encrypted credentials cannot be recovered.
 ## Supported versions
 
 Security fixes go to the newest release and ship as a new patch on the current
-minor. Older minors are not backported. This is a single-maintainer project, and
+minor. Older minors are not backported, with one exception: the serious holes
+fixed in 2.0.0 are also released as a 1.1.x patch, for those who cannot move to
+2.0 yet. This is a single-maintainer project, and
 a support window it could not honour would be worse than saying so plainly.
 
 So: run the latest tag. `latest` on Docker Hub only ever moves to a stable

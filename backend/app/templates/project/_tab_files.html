@@ -2,12 +2,12 @@
     <div class="panel-grid aside">
       <div class="card tree-card">
         <div class="row between" style="align-items:center;">
-          <h3>Tree</h3>
+          <h3>Files</h3>
           <div class="row gap-xs">
             <button class="btn-ghost btn-sm" @click="newFile()" title="New file"><i class="icon" data-lucide="file-plus"></i></button>
             <button class="btn-ghost btn-sm" @click="newDir()" title="New folder"><i class="icon" data-lucide="folder-plus"></i></button>
-            <button class="btn-ghost btn-sm" @click="collapseAll()" title="Collapse all folders">▸</button>
-            <button class="btn-ghost btn-sm" @click="collapsedDirs = []" title="Expand all folders">▾</button>
+            <button class="btn-ghost btn-sm" @click="collapseAll()" title="Collapse all folders"><i class="icon" data-lucide="chevrons-down-up"></i></button>
+            <button class="btn-ghost btn-sm" @click="collapsedDirs = []" title="Expand all folders"><i class="icon" data-lucide="chevrons-up-down"></i></button>
           </div>
         </div>
         <ul class="tree">
@@ -22,19 +22,19 @@
                  :class="{active: selected === node.path}"
                  @click.prevent="openFile(node.path)" x-text="node.name"></a>
               <span class="tree-actions">
-                <a href="#" @click.prevent="renamePath(node)" title="Rename / move">✎</a>
-                <a href="#" @click.prevent="deletePath(node)" title="Delete" style="color:var(--fail,#f85149);">✕</a>
+                <a href="#" @click.prevent="renamePath(node)" title="Rename or move"><i class="icon" data-lucide="pencil"></i></a>
+                <a href="#" @click.prevent="deletePath(node)" title="Delete" style="color:var(--fail);"><i class="icon" data-lucide="trash-2"></i></a>
               </span>
             </li>
           </template>
         </ul>
-        <p class="text-xs muted" x-show="!flatTree.length">Empty project — use New file / New folder above.</p>
+        <p class="text-xs muted" x-show="!flatTree.length">This project is empty. Create a file or folder to begin.</p>
       </div>
       <div>
         <template x-if="!selected">
           <div class="empty-state">
             <i class="icon" data-lucide="file-code-2"></i>
-            <p>Pick a file from the tree to edit it.</p>
+            <p>Select a file to edit it.</p>
           </div>
         </template>
         <div x-show="selected" x-cloak>
@@ -42,7 +42,7 @@
             <span class="file-name">
               <span x-text="selected"></span>
               <span class="dirty-dot" x-show="dirty" title="unsaved changes"></span>
-              <span class="badge" x-show="fileEncrypted" style="margin-left:.4rem;">🔒 vault</span>
+              <span class="badge" x-show="fileEncrypted" style="margin-left:.4rem;"><i class="icon" data-lucide="lock"></i> vault</span>
             </span>
             <div class="right">
               <!-- Vault controls: only when a vault_password credential exists -->
@@ -106,7 +106,7 @@
               <div class="mt-2">
                 <div class="text-xs muted">
                   Showing <code x-text="history.viewing.sha.slice(0,8)"></code>
-                  <button class="btn-ghost btn-sm" @click="restoreVersion()">Restore into editor (then Save)</button>
+                  <button class="btn-ghost btn-sm" @click="restoreVersion()">Restore in editor</button>
                 </div>
                 <pre class="log" style="max-height: 14rem;" x-text="history.viewing.content"></pre>
               </div>

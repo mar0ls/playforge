@@ -83,3 +83,22 @@ async def clean_users():
     await delete_all_users()
     yield
     await delete_all_users()
+
+
+async def make_admin():
+    """An admin account and the session cookie value that signs it in."""
+    from app.core import auth, users
+
+    user = await users.create("admin", "Test-admin1-longer-pw", users.ADMIN)
+    return auth.issue_token(user.id, user.session_version)
+
+
+@pytest.fixture
+async def admin_cookie(clean_users):
+    return await make_admin()
+
+
+def sign_in(client, token: str) -> None:
+    from app.core import auth
+
+    client.cookies.set(auth.SESSION_COOKIE, token)

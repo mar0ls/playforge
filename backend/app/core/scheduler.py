@@ -25,7 +25,7 @@ from sqlalchemy import select
 
 from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
-from app.core.runner import RunRequest, run_playbook, summarize
+from app.core.runner import run_playbook, summarize
 from app.models.db import RunTemplate, Schedule, SessionLocal, Run
 
 
@@ -93,23 +93,19 @@ async def _fire(schedule_id: int) -> None:
         run_id = run.id
         project_id = sched.project_id
 
-    req = RunRequest(
-        project_id=project_id,
-        playbook=tpl.playbook,
-        inventory=tpl.inventory,
-        tags=[s for s in tpl.tags.split(",") if s],
-        skip_tags=[s for s in tpl.skip_tags.split(",") if s],
-        limit=tpl.limit, check=tpl.check, syntax_check=tpl.syntax_check,
-    )
+    # Assembled by the same code as a manual run of the template, so credentials,
+    # extra vars and the environment can't drift apart between the two. Imported
+    # here: the API layer imports this module.
+    from app.api.runs import RunIn, _build_request, _capture_artifacts
+
     artifacts: list[str] = []
     try:
+        if tpl.project_id != project_id:
+            raise ValueError("the schedule's template belongs to another project")
+        req, _ = await _build_request(RunIn(project_id=project_id, template_id=tpl.id))
         result = await run_playbook(req)
         summary = summarize(result)
-        try:
-            from app.core import storage
-            artifacts = await asyncio.to_thread(storage.commit_all, project_id, f"Run #{run_id} artifacts")
-        except Exception:
-            artifacts = []
+        artifacts = await _capture_artifacts(project_id, run_id)
     except Exception as e:
         log.exception("schedule %s fire failed", schedule_id)
         summary = {"overall": "failed", "hosts": {}, "failures": [{"error": str(e)}], "status": "failed"}

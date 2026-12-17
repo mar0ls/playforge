@@ -9,7 +9,7 @@
   .msg .msg-role { font-size: 0.7rem; text-transform: uppercase; letter-spacing: 0.04em; opacity: 0.6; margin-bottom: 0.25rem; }
   .msg.user { align-self: flex-end; background: rgba(47,129,247,0.12); border: 1px solid rgba(47,129,247,0.3); }
   .msg.assistant { align-self: flex-start; background: var(--bg-elev-2, #161b22); border: 1px solid var(--border, #30363d); }
-  .msg-text { white-space: pre-wrap; line-height: 1.45; }
+  .msg-text { line-height: 1.45; overflow-wrap: anywhere; }
   .chat-input { display: flex; gap: 0.5rem; align-items: flex-end; }
   .chat-input textarea { flex: 1; resize: vertical; }
 </style>
@@ -20,14 +20,14 @@
 <section x-data x-init="$store.chat.init()">
   <div class="card">
     <div class="card-header">
-      <h3>✨ Assistant</h3>
+      <h3><i class="icon" data-lucide="sparkles"></i> Assistant</h3>
       <span class="text-xs muted" x-show="$store.chat.model">via <span x-text="$store.chat.provider"></span> · <span class="font-mono" x-text="$store.chat.model"></span></span>
     </div>
 
     <template x-if="$store.chat.aiEnabled === false">
       <div class="empty-state">
         <i class="icon" data-lucide="sparkles"></i>
-        <p>AI is not configured yet.</p>
+        <p>The AI assistant is not configured.</p>
         <a href="/settings" class="btn">Configure in Settings</a>
       </div>
     </template>
@@ -36,8 +36,8 @@
       <div class="chat">
         <div class="row gap-md" style="align-items:center; flex-wrap:wrap; margin-bottom:.5rem;">
           <div class="view-toggle">
-            <button :class="{active: $store.chat.mode==='chat'}" @click="$store.chat.mode='chat'; $store.chat.persist()">💬 Chat</button>
-            <button :class="{active: $store.chat.mode==='agent'}" @click="$store.chat.mode='agent'; $store.chat.persist()">🤖 Agent</button>
+            <button :class="{active: $store.chat.mode==='chat'}" @click="$store.chat.mode='chat'; $store.chat.persist()"><i class="icon" data-lucide="message-square"></i> Chat</button>
+            <button :class="{active: $store.chat.mode==='agent'}" @click="$store.chat.mode='agent'; $store.chat.persist()"><i class="icon" data-lucide="bot"></i> Agent</button>
           </div>
           <template x-if="$store.chat.mode==='agent'">
             <div class="row gap-md" style="align-items:center; flex-wrap:wrap;">
@@ -57,13 +57,13 @@
           </template>
         </div>
         <p class="text-xs muted" x-show="$store.chat.mode==='agent'" style="margin:-.25rem 0 .5rem;">
-          The agent inspects and (if allowed) changes the project through tools — every change is a separate git commit you can revert.
+          The agent works on the project through a fixed set of tools. Every change it makes is a separate git commit that you can revert.
         </p>
         <div class="chat-log">
           <template x-if="$store.chat.messages.length === 0">
             <div class="empty-state">
               <i class="icon" data-lucide="sparkles"></i>
-              <h2 style="margin:0.5rem 0;">Tell me what you want to do</h2>
+              <h2 style="margin:0.5rem 0;">How can I help?</h2>
               <p class="muted">Generate a playbook, fix an error, or ask anything about Ansible.</p>
               <div class="row wrap gap-sm mt-2" style="justify-content:center;">
                 <template x-for="ex in $store.chat.examples" :key="ex">
@@ -79,7 +79,7 @@
               <div class="muted" x-show="m.streaming && !m.content">thinking…</div>
               <template x-if="m.steps && m.steps.length">
                 <div class="text-xs" style="margin-bottom:.4rem;">
-                  <div style="font-weight:600;">🤖 Actions (<span x-text="m.steps.length"></span>):</div>
+                  <div style="font-weight:600;"><i class="icon" data-lucide="bot"></i> Actions (<span x-text="m.steps.length"></span>):</div>
                   <template x-for="(st, si) in m.steps" :key="si">
                     <div style="border-left:2px solid var(--border,#30363d); padding:.15rem .5rem; margin:.2rem 0;">
                       <code x-text="st.tool"></code>
@@ -93,7 +93,7 @@
               </template>
               <template x-if="m.warnings && m.warnings.length">
                 <div class="text-xs mt-1" style="border:1px solid var(--warn,#d29922); border-radius:6px; padding:.4rem .6rem;">
-                  <strong style="color:var(--warn,#d29922);">🛡️ Safety check (validated automatically):</strong>
+                  <strong style="color:var(--warn);"><i class="icon" data-lucide="shield-alert"></i> Safety check</strong>
                   <ul style="padding-left:1.25rem; margin:.25rem 0;">
                     <template x-for="w in m.warnings" :key="w"><li x-text="w"></li></template>
                   </ul>
@@ -126,7 +126,7 @@
               <template x-if="m.files && m.files.length">
                 <div class="mt-1" style="border-top:1px solid var(--border,#30363d); padding-top:0.4rem;">
                   <div class="row between" style="align-items:center;">
-                    <strong class="text-sm">📁 Files (<span x-text="m.files.length"></span>)</strong>
+                    <strong class="text-sm"><i class="icon" data-lucide="files"></i> Files (<span x-text="m.files.length"></span>)</strong>
                     <button class="btn-sm" @click="$store.chat.saveAllFiles(m.files)" :disabled="!$store.chat.projects.length">
                       <i class="icon" data-lucide="save"></i> Save all to project
                     </button>
@@ -149,18 +149,18 @@
 
               <template x-if="m.invalid_modules && m.invalid_modules.length">
                 <div class="text-xs mt-1" style="color: var(--fail);">
-                  ⚠️ Self-check: these modules don't exist — <code x-text="m.invalid_modules.join(', ')"></code>
+                  <i class="icon" data-lucide="alert-triangle"></i> These modules do not exist: <code x-text="m.invalid_modules.join(', ')"></code>
                 </div>
               </template>
               <template x-if="m.uninstalled_modules && m.uninstalled_modules.length">
                 <div class="text-xs mt-1" style="color: var(--accent, #58a6ff);">
-                  ℹ️ Real modules, but their collection isn't installed here — <code x-text="m.uninstalled_modules.join(', ')"></code>.
+                  <i class="icon" data-lucide="info"></i> The collection for these modules is not installed: <code x-text="m.uninstalled_modules.join(', ')"></code>.
                   Add it via the project's <strong>Dependencies (Galaxy)</strong> card or <code>requirements.yml</code>.
                 </div>
               </template>
               <template x-if="m.playbook_issues && m.playbook_issues.length">
                 <div class="text-xs mt-1" style="border-top:1px solid var(--border,#30363d); padding-top:0.4rem;">
-                  <div style="font-weight:600;">🛡️ Rule check (the AI's playbook was verified):</div>
+                  <div style="font-weight:600;"><i class="icon" data-lucide="shield-check"></i> Rule check</div>
                   <ul style="padding-left:1.25rem; margin:0.25rem 0;">
                     <template x-for="iss in m.playbook_issues" :key="iss.message">
                       <li :style="iss.severity === 'error' ? 'color:var(--fail)' : 'color:var(--warn)'">
@@ -179,10 +179,11 @@
           </div>
         </div>
 
-        <div class="card" x-show="$store.chat.saveDialog" x-cloak style="border-color: rgba(63,185,80,0.4); background: rgba(63,185,80,0.05);">
+        <template x-if="$store.chat.saveDialog">
+        <div class="card" style="border-color: var(--accent);">
           <h4>Save snippet to a project</h4>
           <template x-if="$store.chat.projects.length === 0">
-            <p class="text-sm muted">No projects yet — create one first, then come back.</p>
+            <p class="text-sm muted">Create a project first to save this snippet.</p>
           </template>
           <div class="form-row" x-show="$store.chat.projects.length">
             <label>Project
@@ -203,10 +204,11 @@
             <span class="text-sm" :class="$store.chat.saveMsgClass" x-text="$store.chat.saveMsg"></span>
           </div>
         </div>
+        </template>
 
         <form class="chat-input" @submit.prevent="$store.chat.submit()">
           <textarea x-model="$store.chat.input" rows="2"
-                    :placeholder="$store.chat.mode==='agent' ? 'Tell the agent what to do on the project…' : 'Describe what you want to do…  (Enter to send, Shift+Enter for a new line)'"
+                    :placeholder="$store.chat.mode==='agent' ? 'Describe the task for the agent' : 'Describe what you need (Enter to send, Shift+Enter for a new line)'"
                     @input.debounce.600ms="$store.chat.persist()"
                     @keydown.enter="if (!$event.shiftKey) { $event.preventDefault(); $store.chat.submit(); }"></textarea>
           <button type="submit" :disabled="$store.chat.busy || !$store.chat.input.trim()">

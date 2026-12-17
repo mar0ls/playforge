@@ -66,3 +66,25 @@ async def test_suggest_fix_no_provider_raises(monkeypatch):
     monkeypatch.setattr(ai, "setting", _fake_setting({"ai.provider": "auto"}))
     with pytest.raises(RuntimeError, match="no AI provider"):
         await ai.suggest_fix({"host": "h"})
+
+
+_PLAYBOOK = "- hosts: all\n  tasks:\n    - ansible.builtin.coppy: {dest: /tmp/x}\n"
+
+
+@pytest.mark.parametrize("answer,target,applicable", [
+    ("- name: write file\n  ansible.builtin.copy: {dest: /tmp/x}\n", "p.yml", False),  # a lone task
+    ("- name: write file\n  ansible.builtin.copy: {dest: /tmp/x}\n", "./p.yml", False),
+    ("ansible.builtin.copy: [", "p.yml", False),                                       # broken YAML
+    ("- hosts: all\n  tasks: []\n", "p.yml", True),
+    ("- ansible.builtin.import_playbook: other.yml\n", "p.yml", True),
+    ("- hosts: all\n  vars:\n    pw: !vault |\n      abc\n", "p.yml", True),              # custom tag
+    ("http_port: 80\n", "group_vars/all.yml", True),                                  # not the playbook
+])
+async def test_a_partial_playbook_is_never_offered_as_a_replacement(monkeypatch, answer, target, applicable):
+    monkeypatch.setattr(ai, "setting", _fake_setting(_OPENAI))
+    monkeypatch.setattr(ai, "validate_text", lambda t: {})
+    monkeypatch.setattr(ai, "_provider_json", lambda p, s, u, c, **k: {
+        "target_path": target, "new_content": answer, "manual_steps": []})
+    out = await ai.suggest_fix({}, playbook_path="p.yml", playbook_content=_PLAYBOOK)
+    assert (out["new_content"] is not None) is applicable
+    assert bool(out["manual_steps"]) is not applicable

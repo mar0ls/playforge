@@ -14,6 +14,7 @@ pytest.importorskip("cryptography")
 
 from fastapi import HTTPException
 
+from tests.conftest import sign_in
 from app.api import runs as runs_api
 from app.api.runs import RunIn, PreflightIn, start_run, list_runs, run_detail, preflight, _build_request
 from app.core.runner import RunResult
@@ -47,8 +48,7 @@ async def _seeded(monkeypatch):
     # Stub the runner so no real playbook executes.
     async def _fake_run_playbook(req, on_event=None, cancel_event=None):
         return RunResult(status="successful", rc=0,
-                         stats={"ok": {"localhost": 1}}, failures=[],
-                         artifacts_dir="/tmp/none")
+                         stats={"ok": {"localhost": 1}}, failures=[])
 
     monkeypatch.setattr(runs_api, "run_playbook", _fake_run_playbook)
     return {"env_id": env_id}
@@ -172,7 +172,6 @@ async def test_preview_returns_diagnostics_on_known_error(monkeypatch, _seeded):
                 "result": {"msg": "python3-apt must be installed to use check mode"},
                 "stderr": "",
             }],
-            artifacts_dir="/tmp/none",
         )
 
     monkeypatch.setattr(runs_api, "run_playbook", _fake_failed)
@@ -240,12 +239,13 @@ async def test_diagnose_failures_deduplicates_same_code_per_host_task():
     assert len([d for d in out if d["code"] == "become_password_required"]) == 1
 
 
-async def test_run_ws_summary_includes_diagnostics(_seeded):
+async def test_run_ws_summary_includes_diagnostics(_seeded, admin_cookie):
     """The WebSocket summary contract carries the same `diagnostics` field as HTTP."""
     from starlette.testclient import TestClient
     from app.main import app
 
     with TestClient(app) as client:
+        sign_in(client, admin_cookie)
         with client.websocket_connect("/api/runs/ws") as ws:
             ws.send_json({"project_id": "pA", "playbook": "site.yml"})
             summary = None

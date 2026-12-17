@@ -149,7 +149,7 @@ async def test_user_create_and_delete_are_audited():
 
     await delete_all_users()
     try:
-        created = await create_user(UserIn(username="tempauditee", password="pw123456", role="viewer"),
+        created = await create_user(UserIn(username="tempauditee", password="Pw-123456-longer-pw", role="viewer"),
                                     request=None)
         rows = await audit.recent(limit=5, action=audit.ADMIN_USER_CREATE)
         assert rows[0]["target"] == "tempauditee" and "viewer" in rows[0]["detail"]

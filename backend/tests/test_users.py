@@ -129,26 +129,24 @@ def test_invalid_usernames(name):
 
 # --- store -------------------------------------------------------------------
 
-async def test_no_users_means_single_password_mode():
+async def test_a_fresh_install_has_no_accounts():
     assert await users.count() == 0
-    assert await users.multi_user_enabled() is False
 
 
 async def test_create_then_authenticate():
-    await users.create("marcin", "s3cret", ADMIN)
+    await users.create("marcin", "S3cret!-longer-pw", ADMIN)
 
-    assert await users.multi_user_enabled() is True
-    user = await users.authenticate("marcin", "s3cret")
+    user = await users.authenticate("marcin", "S3cret!-longer-pw")
     assert user is not None and user.role == ADMIN
 
 
 async def test_authenticate_is_case_insensitive_on_username():
-    await users.create("marcin", "s3cret", ADMIN)
-    assert await users.authenticate("MARCIN", "s3cret") is not None
+    await users.create("marcin", "S3cret!-longer-pw", ADMIN)
+    assert await users.authenticate("MARCIN", "S3cret!-longer-pw") is not None
 
 
 async def test_authenticate_rejects_a_wrong_password():
-    await users.create("marcin", "s3cret", ADMIN)
+    await users.create("marcin", "S3cret!-longer-pw", ADMIN)
     assert await users.authenticate("marcin", "wrong") is None
 
 
@@ -157,46 +155,46 @@ async def test_authenticate_on_a_missing_user_is_none():
 
 
 async def test_disabled_user_cannot_authenticate():
-    u = await users.create("temp", "pw", OPERATOR)
-    await users.create("boss", "pw", ADMIN)
+    u = await users.create("temp", "Pw-1x-longer-pw", OPERATOR)
+    await users.create("boss", "Pw-1x-longer-pw", ADMIN)
     await users.set_disabled(u.id, True)
 
-    assert await users.authenticate("temp", "pw") is None
+    assert await users.authenticate("temp", "Pw-1x-longer-pw") is None
 
 
 async def test_authenticate_records_last_login():
-    u = await users.create("marcin", "s3cret", ADMIN)
+    u = await users.create("marcin", "S3cret!-longer-pw", ADMIN)
     assert u.last_login_at is None
 
-    after = await users.authenticate("marcin", "s3cret")
+    after = await users.authenticate("marcin", "S3cret!-longer-pw")
 
     assert after.last_login_at is not None
 
 
 async def test_duplicate_username_is_refused():
-    await users.create("marcin", "pw", ADMIN)
+    await users.create("marcin", "Pw-1x-longer-pw", ADMIN)
     with pytest.raises(users.UserError):
-        await users.create("Marcin", "other", VIEWER)
+        await users.create("Marcin", "Other-1x-longer-pw", VIEWER)
 
 
 @pytest.mark.parametrize("bad", ["", "a", "has space", "with@sign", "-leading-dash"])
 async def test_create_validates_the_username(bad):
     with pytest.raises(users.UserError):
-        await users.create(bad, "pw", VIEWER)
+        await users.create(bad, "Pw-1x-longer-pw", VIEWER)
 
 
 async def test_create_normalises_before_validating():
     """`create` lowercases first, so a capitalised name is accepted and stored
     lowercase rather than rejected."""
-    u = await users.create("MarCin", "pw", VIEWER)
+    u = await users.create("MarCin", "Pw-1x-longer-pw", VIEWER)
 
     assert u.username == "marcin"
-    assert await users.authenticate("marcin", "pw") is not None
+    assert await users.authenticate("marcin", "Pw-1x-longer-pw") is not None
 
 
 async def test_create_validates_the_role():
     with pytest.raises(users.UserError):
-        await users.create("someone", "pw", "wizard")
+        await users.create("someone", "Pw-1x-longer-pw", "wizard")
 
 
 async def test_create_requires_a_password():
@@ -205,56 +203,56 @@ async def test_create_requires_a_password():
 
 
 async def test_set_password_changes_the_login():
-    u = await users.create("marcin", "old", ADMIN)
+    u = await users.create("marcin", "Old-pw1-longer-pw", ADMIN)
 
-    await users.set_password(u.id, "new")
+    await users.set_password(u.id, "New-pw1-longer-pw")
 
-    assert await users.authenticate("marcin", "old") is None
-    assert await users.authenticate("marcin", "new") is not None
+    assert await users.authenticate("marcin", "Old-pw1-longer-pw") is None
+    assert await users.authenticate("marcin", "New-pw1-longer-pw") is not None
 
 
 async def test_password_is_never_stored_in_clear():
-    await users.create("marcin", "plaintext-check", ADMIN)
+    await users.create("marcin", "Plaintext-check1-longer-pw", ADMIN)
     async with SessionLocal() as s:
         row = (await s.execute(
             __import__("sqlalchemy").select(User).where(User.username == "marcin")
         )).scalar_one()
-    assert "plaintext-check" not in row.password_hash
+    assert "Plaintext-check1-longer-pw" not in row.password_hash
 
 
 # --- last-admin protection ---------------------------------------------------
 
 async def test_cannot_demote_the_last_admin():
-    u = await users.create("boss", "pw", ADMIN)
+    u = await users.create("boss", "Pw-1x-longer-pw", ADMIN)
     with pytest.raises(users.UserError, match="last admin"):
         await users.set_role(u.id, VIEWER)
 
 
 async def test_cannot_delete_the_last_admin():
-    u = await users.create("boss", "pw", ADMIN)
+    u = await users.create("boss", "Pw-1x-longer-pw", ADMIN)
     with pytest.raises(users.UserError, match="last admin"):
         await users.delete(u.id)
 
 
 async def test_cannot_disable_the_last_admin():
-    u = await users.create("boss", "pw", ADMIN)
+    u = await users.create("boss", "Pw-1x-longer-pw", ADMIN)
     with pytest.raises(users.UserError, match="last admin"):
         await users.set_disabled(u.id, True)
 
 
 async def test_can_demote_an_admin_when_another_remains():
-    a = await users.create("boss", "pw", ADMIN)
-    await users.create("deputy", "pw", ADMIN)
+    a = await users.create("boss", "Pw-1x-longer-pw", ADMIN)
+    await users.create("deputy", "Pw-1x-longer-pw", ADMIN)
 
     await users.set_role(a.id, VIEWER)
 
-    assert (await users.authenticate("boss", "pw")).role == VIEWER
+    assert (await users.authenticate("boss", "Pw-1x-longer-pw")).role == VIEWER
 
 
 async def test_a_disabled_admin_does_not_count_as_cover():
     """Disabling one admin must not then allow disabling the only active one."""
-    a = await users.create("boss", "pw", ADMIN)
-    b = await users.create("deputy", "pw", ADMIN)
+    a = await users.create("boss", "Pw-1x-longer-pw", ADMIN)
+    b = await users.create("deputy", "Pw-1x-longer-pw", ADMIN)
     await users.set_disabled(b.id, True)
 
     with pytest.raises(users.UserError, match="last admin"):
@@ -262,8 +260,8 @@ async def test_a_disabled_admin_does_not_count_as_cover():
 
 
 async def test_list_is_ordered_by_username():
-    await users.create("zoe", "pw", VIEWER)
-    await users.create("adam", "pw", ADMIN)
+    await users.create("zoe", "Pw-1x-longer-pw", VIEWER)
+    await users.create("adam", "Pw-1x-longer-pw", ADMIN)
 
     names = [u.username for u in await users.list_users()]
 

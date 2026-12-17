@@ -20,7 +20,6 @@ from app.core.doc_index import BM25, tokenize
 # Extensions whose contents are worth indexing. Binary/secret-ish files are skipped.
 _TEXT_EXT = {".yml", ".yaml", ".j2", ".cfg", ".ini", ".sh", ".py", ".md", ".txt"}
 _MAX_FILE_CHARS = 4000          # truncate any single file for the index
-_SKIP_DIRS = {".git", "collections", "roles/.galaxy_install_info"}
 
 # project_id -> (signature, file_list, BM25)
 _CACHE: dict[str, tuple] = {}

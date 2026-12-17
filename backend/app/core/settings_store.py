@@ -113,16 +113,12 @@ async def set(key: str, value: str) -> None:
         await session.commit()
 
 
-async def get_all() -> dict[str, str]:
-    return {k: await get(k) for k in SPECS}
-
-
 def is_sensitive(key: str) -> bool:
     return _spec(key).encrypted
 
 
 async def public_dump() -> dict:
-    """Same as `get_all` but redacts sensitive values to a boolean flag.
+    """Every known setting, with sensitive values redacted to a boolean flag.
     For surfacing config to the UI without echoing keys back."""
     out: dict = {}
     for k in SPECS:

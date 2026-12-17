@@ -114,7 +114,7 @@
               </div>
             </template>
             <template x-if="!availableTags.length && runForm.playbook">
-              <div class="text-xs muted mb-1">No tags found in this playbook — type them manually below if needed.</div>
+              <div class="text-xs muted mb-1">This playbook defines no tags. Enter tags manually if needed.</div>
             </template>
             <input type="text" x-model="customTagsRaw"
                    :placeholder="availableTags.length ? 'or add custom tags (comma-separated)' : 'tags (comma-separated)'">
@@ -215,7 +215,7 @@
 
           <div class="checkbox-row"><input type="checkbox" id="cm" x-model="runForm.checkMode"><label for="cm" style="margin:0; display:inline;">--check (dry run)</label></div>
           <div class="checkbox-row"><input type="checkbox" id="sx" x-model="runForm.syntaxOnly"><label for="sx" style="margin:0; display:inline;">--syntax-check</label></div>
-          <div class="row gap-sm mt-2">
+          <div class="toolbar mt-2">
             <button type="submit" :disabled="running"><i class="icon" data-lucide="play"></i> Run</button>
             <button type="button" class="btn-secondary" @click="previewRun()" :disabled="running || previewing || !runForm.playbook">
               <i class="icon" data-lucide="eye"></i>
@@ -317,11 +317,11 @@
           </button>
         </div>
         <template x-if="preview && !preview.changes.length && !(preview.failures && preview.failures.length)">
-          <p class="text-sm" style="color: var(--ok,#3fb950);">✓ No changes — hosts already match the desired state (no drift).</p>
+          <p class="text-sm" style="color: var(--ok,#3fb950);"><i class="icon" data-lucide="check-circle"></i> No changes. All hosts already match the desired state.</p>
         </template>
         <template x-if="preview && preview.changes.length">
           <div>
-            <p class="text-sm muted" x-text="`${preview.changes.length} task(s) would change:`"></p>
+            <p class="text-sm muted" x-text="`Tasks that would change: ${preview.changes.length}`"></p>
             <table>
               <thead><tr><th>Host</th><th>Task</th></tr></thead>
               <tbody>
@@ -333,7 +333,7 @@
           </div>
         </template>
         <template x-if="preview && preview.failures && preview.failures.length">
-          <p class="text-sm" style="color: var(--fail,#f85149);">⚠️ Preview hit errors (e.g. unreachable host or a task that can't run in check mode): <span x-text="preview.failures.length"></span></p>
+          <p class="text-sm" style="color: var(--fail,#f85149);"><i class="icon" data-lucide="alert-triangle"></i> The preview reported errors, for example an unreachable host or a task that cannot run in check mode: <span x-text="preview.failures.length"></span></p>
         </template>
         <div class="card mt-2" x-show="planNarration" style="background: rgba(47,129,247,0.06); border-color: rgba(47,129,247,0.25);">
           <div class="row gap-sm" style="align-items: baseline;"><i class="icon" data-lucide="sparkles"></i><strong>AI summary</strong></div>
@@ -421,7 +421,7 @@
               <div class="mt-1">
                 <button @click="replayFailed()">
                   <i class="icon" data-lucide="rotate-ccw"></i>
-                  <span x-text="`Replay ${failedHosts().length} failed host(s)`"></span>
+                  <span x-text="`Re-run failed hosts (${failedHosts().length})`"></span>
                 </button>
               </div>
             </template>
@@ -432,7 +432,7 @@
                 <template x-for="(f, i) in summary.failures" :key="i">
                   <div class="card" style="background:#1a0f12; border-color:#3d1d1d;">
                     <div class="row between">
-                      <strong x-text="`${f.host || '?'} — ${f.task || ''}`"></strong>
+                      <strong x-text="[f.host, f.task].filter(Boolean).join(' — ') || 'Run error'"></strong>
                       <button class="btn-secondary btn-sm" x-show="aiEnabled"
                               @click="explainFailure(i, f)" :disabled="aiBusy[i]">
                         <i class="icon" data-lucide="sparkles"></i>
@@ -454,13 +454,13 @@
                         <p class="text-sm" style="white-space: pre-wrap;" x-text="aiExplain[i].explanation"></p>
                         <template x-if="aiExplain[i].validation && (aiExplain[i].validation.unknown_modules || []).length">
                           <div class="text-xs mt-1" style="color: var(--warn);">
-                            ⚠️ Modules referenced but not installed in this container:
+                            <i class="icon" data-lucide="alert-triangle"></i> Modules referenced but not installed:
                             <code x-text="aiExplain[i].validation.unknown_modules.join(', ')"></code>
                           </div>
                         </template>
                         <template x-if="aiExplain[i].validation && aiExplain[i].validation.self_critique && (aiExplain[i].validation.self_critique.unsupported_claims || []).length">
                           <div class="text-xs mt-1">
-                            <div style="color: var(--warn);">⚠️ Claims a second AI pass couldn't ground in the failure record:</div>
+                            <div style="color: var(--warn);"><i class="icon" data-lucide="alert-triangle"></i> Claims not supported by the failure record:</div>
                             <ul style="padding-left: 1.25rem; margin: 0.25rem 0;">
                               <template x-for="c in aiExplain[i].validation.self_critique.unsupported_claims" :key="c">
                                 <li class="muted" x-text="c"></li>

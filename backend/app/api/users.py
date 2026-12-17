@@ -7,11 +7,11 @@ from __future__ import annotations
 
 from datetime import datetime
 
-from fastapi import APIRouter, HTTPException, Request
+from fastapi import APIRouter, HTTPException, Request, Response
 from pydantic import BaseModel
 
 from app.core import users as users_core
-from app.core import audit
+from app.core import audit, auth
 
 router = APIRouter(prefix="/api/users", tags=["users"])
 
@@ -65,7 +65,8 @@ async def create_user(payload: UserIn, request: Request = None):  # type: ignore
 
 @router.patch("/{user_id}", response_model=UserOut)
 async def update_user(user_id: int, payload: UserUpdate,
-                      request: Request = None):  # type: ignore[assignment]
+                      request: Request = None,  # type: ignore[assignment]
+                      response: Response = None):  # type: ignore[assignment]
     """Change a role, enable/disable, or set a password.
 
     An admin can't disable or demote their own account: doing so mid-session
@@ -93,6 +94,9 @@ async def update_user(user_id: int, payload: UserUpdate,
         raise HTTPException(400, str(e))
 
     updated = await users_core.get(user_id)
+    # Changing your own password ends your old sessions; keep this one signed in.
+    if payload.password is not None and self_id == user_id and response is not None:
+        auth.set_session_cookie(response, request, user_id, updated.session_version)
     # Record what actually changed — a role change, a disable, a password reset
     # are each a thing an admin may later need to account for.
     changed = [f for f, v in (("role", payload.role), ("disabled", payload.disabled),

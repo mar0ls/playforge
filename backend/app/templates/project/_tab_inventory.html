@@ -13,7 +13,7 @@
           </div>
 
           <template x-if="invTab.path && invTab.data && !invTab.data.hosts.length">
-            <div class="muted text-sm">No hosts found yet in <code x-text="invTab.path"></code>. Add one on the right.</div>
+            <div class="muted text-sm">No hosts in <code x-text="invTab.path"></code> yet. Use the Add host form.</div>
           </template>
 
           <template x-for="(g, name) in (invTab.data.groups || {})" :key="name">
@@ -31,16 +31,16 @@
                 </tbody>
               </table>
               <template x-if="g.children && g.children.length">
-                <div class="text-xs muted">child groups: <span x-text="g.children.join(', ')"></span></div>
+                <div class="text-xs muted">Child groups: <span x-text="g.children.join(', ')"></span></div>
               </template>
             </div>
           </template>
 
           <template x-if="invTab.path">
             <div class="mt-2">
-              <h4>vars files</h4>
+              <h4>Variable files</h4>
               <div class="text-xs muted" x-show="!invTab.varsFiles.length">
-                No group_vars or host_vars detected at this inventory level. Use the Files tab to create them.
+                No group_vars or host_vars files for this inventory. Create them on the Files tab.
               </div>
               <ul class="tree text-sm">
                 <template x-for="f in invTab.varsFiles" :key="f">
@@ -67,7 +67,7 @@
               </template>
             </datalist>
           </label>
-          <div class="form-row">
+          <div class="form-row" style="flex-direction: column; gap: 0;">
             <label>ansible_host (IP, optional)
               <input type="text" x-model="addForm.host" placeholder="10.0.0.42">
             </label>
@@ -78,7 +78,7 @@
               <input type="text" x-model="addForm.port" placeholder="22">
             </label>
           </div>
-          <label>Extra vars (YAML-ish, one `key=value` per line, optional)
+          <label>Additional host variables (optional, one <code>key=value</code> per line)
             <textarea x-model="addForm.extraRaw" rows="3" placeholder="ansible_python_interpreter=/usr/bin/python3"></textarea>
           </label>
           <div class="row gap-sm mt-1">

@@ -24,7 +24,6 @@ log = logging.getLogger(__name__)
 # Actions worth recording, as stable string constants so call sites and queries
 # agree. `agent.*` is filled in dynamically from the tool name.
 SECRET_VAULT_VIEW = "secret.vault_view"
-SECRET_VAULT_PASSWORD = "secret.vault_password"
 SECRET_RUN_CREDENTIALS = "secret.run_credentials"
 ADMIN_USER_CREATE = "admin.user_create"
 ADMIN_USER_UPDATE = "admin.user_update"

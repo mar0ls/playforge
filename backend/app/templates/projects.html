@@ -6,10 +6,10 @@
     <i class="icon" data-lucide="git-branch"></i> Clone from git
   </button>
   <button class="btn-secondary" @click="$dispatch('open-import', 'path')">
-    <i class="icon" data-lucide="folder-input"></i> Open server path
+    <i class="icon" data-lucide="folder-input"></i> Import from server
   </button>
   <button class="btn-secondary" @click="$dispatch('open-import', 'zip')">
-    <i class="icon" data-lucide="upload"></i> Upload .zip
+    <i class="icon" data-lucide="upload"></i> Upload archive
   </button>
   <button class="btn" @click="$dispatch('open-import', 'new')">
     <i class="icon" data-lucide="plus"></i> New project
@@ -25,9 +25,9 @@
     <div class="card-header">
       <h3>
         <span x-show="mode === 'new'">Create empty project</span>
-        <span x-show="mode === 'path'">Open from a path on the app server</span>
-        <span x-show="mode === 'zip'">Upload .zip from your computer</span>
-        <span x-show="mode === 'git'">Clone from a git URL</span>
+        <span x-show="mode === 'path'">Import from a server directory</span>
+        <span x-show="mode === 'zip'">Upload a .zip archive</span>
+        <span x-show="mode === 'git'">Clone a git repository</span>
       </h3>
       <button class="btn-ghost" @click="mode = ''"><i class="icon" data-lucide="x"></i></button>
     </div>
@@ -105,24 +105,17 @@
         <input type="text" x-model="form.path" required placeholder="/import/gitea/opnet or /data/import/my-project">
       </label>
       <label>Project name (optional, defaults to directory name)
-        <input type="text" x-model="form.name" placeholder="">
+        <input type="text" x-model="form.name" placeholder="Defaults to the directory name">
       </label>
       <div class="muted text-sm">
         <p>
-          This reads from the filesystem of the machine the app runs on
-          (browsers can't access your client filesystem). The directory is copied
-          into the GUI's project store with a fresh git history; your original is untouched.
-        </p>
-        <p>
-          <strong>If your playbooks live on a different machine</strong> (e.g. your laptop), use
-          one of:
-          <em>Clone from git</em> (push the repo somewhere reachable),
-          <em>Upload .zip</em> (zip the folder and drop it here), or
-          <code>rsync</code> the folder onto this server and point at the result.
+          The path refers to the server that runs Playforge, not to your computer.
+          The directory is copied into the project store with a new git history; the original is not modified.
+          For files on your computer, use <em>Clone from git</em> or <em>Upload archive</em>.
         </p>
         <p>To reach paths outside <code>/data</code>, bind-mount them in <code>docker-compose.yml</code> — see the commented <code>/import/*</code> examples.</p>
       </div>
-      <button type="submit">Open</button>
+      <button type="submit">Import</button>
     </form>
 
     <form x-show="mode === 'zip'" @submit.prevent="importZip()" enctype="multipart/form-data">
@@ -173,7 +166,7 @@
   <template x-if="projects.length === 0 && mode === ''">
     <div class="empty-state">
       <i class="icon" data-lucide="folder-plus"></i>
-      <p>No projects yet. Use one of the actions above to add one.</p>
+      <p>No projects yet. Create a project or import an existing one.</p>
     </div>
   </template>
 

@@ -261,7 +261,3 @@ def search_modules(query: str, k: int = 6) -> list[dict]:
         return []
     return [{"module": corpus[i][0], "description": corpus[i][1], "score": round(s, 3)}
             for i, s in bm.top_k(query, k)]
-
-
-def available() -> bool:
-    return bool(_module_corpus())

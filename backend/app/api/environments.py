@@ -6,8 +6,6 @@ Scoped under a project; deleting the project cascades (FK ondelete=CASCADE).
 """
 from __future__ import annotations
 
-from datetime import datetime
-
 from fastapi import APIRouter, HTTPException
 from pydantic import BaseModel
 from sqlalchemy import select
