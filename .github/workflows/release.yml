@@ -41,7 +41,7 @@ jobs:
       # observes the runner, not the buildkit containers the image is built in,
       # so coverage here is partial — the steps that resolve dependencies and
       # handle the token are what it watches.
-      - uses: cicd-sensor/cicd-sensor-action@2bc31a18949a77cd5f5bd452f24f00fbb507cdf6 # v0.0.41
+      - uses: cicd-sensor/cicd-sensor-action@a3012dd223e148a4d941e5fe456d275c9127746c # v0.0.42
 
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -158,7 +158,7 @@ jobs:
           docker rm -f smoke
 
       - name: Create GitHub Release
-        uses: softprops/action-gh-release@8a0cd651e5b2365bd640854a3fa5dfc70e4875f3 # v3.0.4
+        uses: softprops/action-gh-release@4b16ca36ffa01f3b44351ceb81325d21f48602d5 # v3.1.1
         with:
           tag_name: ${{ github.event.inputs.tag || github.ref_name }}
           # Or GitHub shows a release candidate as the current release.
